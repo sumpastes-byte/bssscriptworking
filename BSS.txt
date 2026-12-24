@@ -620,6 +620,22 @@ local function getHRP()
     return c and c:FindFirstChild("HumanoidRootPart")
 end
 
+-- ====== LIMITE GLOBAL DE TELEPORTE ======
+-- Todo teleporte (CFrame) do script passa por esperarSlotTeleporte():
+-- no mínimo TELEPORTE_DELAY_MIN segundos entre um teleporte e o próximo.
+local TELEPORTE_DELAY_MIN = 0.1
+local ultimoTeleporte = 0
+
+-- Reserva o próximo horário livre e só espera se ainda não chegou nele.
+-- Reservar antes de esperar impede que duas corotinas teleportem juntas.
+local function esperarSlotTeleporte()
+    local agora = os.clock()
+    local inicio = math.max(agora, ultimoTeleporte + TELEPORTE_DELAY_MIN)
+    ultimoTeleporte = inicio
+    local espera = inicio - agora
+    if espera > 0 then task.wait(espera) end
+end
+
 task.spawn(function()
     while not scriptDestruido do
         if personagemVivo() then
@@ -653,6 +669,7 @@ local function pausarSeMorto(ehBatalha)
         task.wait(0.5)
         local hrp = getHRP()
         if hrp and ultimaCFrame then
+            esperarSlotTeleporte()
             hrp.CFrame = ultimaCFrame
         end
         task.wait(0.3)
@@ -760,6 +777,7 @@ local function batalhaVicious()
             local ponto = centro and pontoSeguroPerto(centro)
             local hrp = getHRP()
             if ponto and hrp then
+                esperarSlotTeleporte()
                 hrp.CFrame = CFrame.new(ponto)
                 hrp.AssemblyLinearVelocity = Vector3.zero
             end
@@ -784,6 +802,7 @@ task.spawn(function()
                 local pos = posicaoDe(wts[1])
                 local hrp = getHRP()
                 if pos and hrp then
+                    esperarSlotTeleporte()
                     hrp.CFrame = CFrame.new(pos)
                     hrp.AssemblyLinearVelocity = Vector3.zero
                 end
@@ -929,11 +948,13 @@ local function moverAteCompleto(destino, velocidade, timeout)
     if scriptDestruido or not autoFarmAtivo then return false end
     local hrp = getHRP()
     if not hrp then return false end
+    esperarSlotTeleporte()
     hrp.CFrame = CFrame.new(destino) * CFrame.Angles(0, rotacaoAcumulada, 0)
     task.wait(0.2)
     if pausarSeMorto() then
         local h = getHRP()
         if not h then return false end
+        esperarSlotTeleporte()
         h.CFrame = CFrame.new(destino) * CFrame.Angles(0, rotacaoAcumulada, 0)
         task.wait(0.2)
     end
@@ -958,6 +979,7 @@ local function colocarSprinklerDuplo()
     local base = Vector3.new(hrp.Position.X, CENTRO_FIELD.Y, hrp.Position.Z)
     local cima = base + Vector3.new(0, SPRINKLER_SUBIDA, 0)
 
+    esperarSlotTeleporte()
     hrp.CFrame = CFrame.new(cima) * CFrame.Angles(0, rotacaoAcumulada, 0)
     hrp.AssemblyLinearVelocity = Vector3.zero
     task.wait(SPRINKLER_ESPERA)
@@ -966,11 +988,13 @@ local function colocarSprinklerDuplo()
     task.wait(SPRINKLER_ESPERA)
 
     local segundo = base + Vector3.new(SPRINKLER_DISTANCIA, 0, 0)
+    esperarSlotTeleporte()
     hrp.CFrame = CFrame.new(segundo) * CFrame.Angles(0, rotacaoAcumulada, 0)
     hrp.AssemblyLinearVelocity = Vector3.zero
     task.wait(SPRINKLER_ESPERA)
 
     local segundoCima = segundo + Vector3.new(0, SPRINKLER_SUBIDA, 0)
+    esperarSlotTeleporte()
     hrp.CFrame = CFrame.new(segundoCima) * CFrame.Angles(0, rotacaoAcumulada, 0)
     hrp.AssemblyLinearVelocity = Vector3.zero
     task.wait(SPRINKLER_ESPERA)
@@ -978,6 +1002,7 @@ local function colocarSprinklerDuplo()
     apertar1()
     task.wait(SPRINKLER_ESPERA)
 
+    esperarSlotTeleporte()
     hrp.CFrame = CFrame.new(segundo) * CFrame.Angles(0, rotacaoAcumulada, 0)
     hrp.AssemblyLinearVelocity = Vector3.zero
     task.wait(SPRINKLER_ESPERA)
@@ -1125,6 +1150,7 @@ local function coletarPorTeleporte(centro, meio)
         if parteValida(obj) and not jaVisitado(obj) then
             local hrp = getHRP()
             if not hrp then break end
+            esperarSlotTeleporte()
             hrp.CFrame = CFrame.new(obj.Position) * CFrame.Angles(0, rotacaoAcumulada, 0)
             marcarVisitado(obj)
             if obj == alvoAtual then alvoAtual = nil end
@@ -1210,6 +1236,7 @@ local function coletarAreaAutoToken()
             local hrp = getHRP()
             if hrp then
                 local alvo = obj.Position
+                esperarSlotTeleporte()
                 hrp.CFrame = CFrame.new(alvo.X, hrp.Position.Y, alvo.Z)
                 hrp.AssemblyLinearVelocity = Vector3.zero
             end
@@ -1351,6 +1378,7 @@ local function executarEscape(centro, motivo)
                 if ponto then
                     local hrp = getHRP()
                     if hrp then
+                        esperarSlotTeleporte()
                         hrp.CFrame = CFrame.new(ponto) * CFrame.Angles(0, rotacaoAcumulada, 0)
                         hrp.AssemblyLinearVelocity = Vector3.zero
                     end
@@ -1461,6 +1489,7 @@ local function farmField()
             ultimoGiro = os.clock()
             local hrp = getHRP()
             if hrp then
+                esperarSlotTeleporte()
                 hrp.CFrame = CFrame.new(hrp.Position) * CFrame.Angles(0, rotacaoAcumulada, 0)
             end
         end
@@ -1695,6 +1724,7 @@ local function executarBugrunCampo(dados)
 
     local hrpTopo = getHRP()
     if hrpTopo then
+        esperarSlotTeleporte()
         hrpTopo.CFrame = CFrame.new(dados.campo.X, alturaTopo, dados.campo.Z)
     end
     local tTopo = os.clock()
@@ -1702,6 +1732,7 @@ local function executarBugrunCampo(dados)
         pausarSeMorto()
         local hT = getHRP()
         if hT then
+            esperarSlotTeleporte()
             hT.CFrame = CFrame.new(dados.campo.X, alturaTopo, dados.campo.Z)
             hT.AssemblyLinearVelocity = Vector3.zero
         end
@@ -1718,6 +1749,7 @@ local function executarBugrunCampo(dados)
         local f = (os.clock() - tDesc) / BUGRUN_DESCIDA_SEG
         local h = getHRP()
         if h then
+            esperarSlotTeleporte()
             h.CFrame = CFrame.new(dados.campo.X, alturaTopo + (alturaChao - alturaTopo) * f, dados.campo.Z)
             h.AssemblyLinearVelocity = Vector3.zero
         end
@@ -1891,4 +1923,4 @@ btnBreak.MouseButton1Click:Connect(function()
 end)
 
 atualizarBotoes()
-setStatus("Pronto. Configure a Hive e ligue o Auto Farm.")  
+setStatus("Pronto. Configure a Hive e ligue o Auto Farm.")
