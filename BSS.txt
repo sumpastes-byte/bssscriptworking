@@ -74,6 +74,9 @@ local ESCAPE_TELE_INTERVAL = 0.5
 local ESCAPE_TIME_LIMIT = 120     -- 2 minutes
 local ESCAPE_NO_MONSTER_SEC = 3   -- monsters count as dead after 3s with none alive
 
+-- ====== WARNING DISK MEMORY ======
+local WARNING_DISK_MEMORY = 3 -- segundos
+
 -- ====== TELEPORT LIMIT ======
 local TP_MAX_PER_SECOND = 5       -- max teleports in any rolling 1s window
 local TP_MAX_SAME_SPOT = 2        -- max teleports to the same spot in any rolling 1s window
@@ -412,8 +415,6 @@ hiveBox.FocusLost:Connect(function()
 end)
 
 -- ====== BUTTONS ======
--- Each button remembers its base color; hover only lightens it, so a state change
--- (ON/OFF) always shows the correct color, even while the mouse is over the button.
 local baseColors = setmetatable({}, { __mode = "k" })
 local hovered = {}
 
@@ -604,7 +605,6 @@ local function setStatus(txt)
     statusLabel.Text = "Status: " .. txt
 end
 
--- Button colors follow the ON/OFF state
 local function refreshButtons()
     btnFarm.Text = autoFarmOn and "AUTO FARM: ON" or "AUTO FARM: OFF"
     setButtonColor(btnFarm, autoFarmOn and COLOR_GREEN or COLOR_RED)
@@ -628,9 +628,6 @@ local function getHRP()
 end
 
 -- ====== TELEPORT LIMIT ======
--- Every teleport goes through teleportTo(). Rules (rolling 1s window):
---   * at most TP_MAX_PER_SECOND teleports in total
---   * at most TP_MAX_SAME_SPOT teleports to the same spot
 local tpHistory = {} -- { t = os.clock(), key = "x,y,z" }
 
 local function spotKey(pos)
@@ -638,8 +635,6 @@ local function spotKey(pos)
         math.floor(pos.X + 0.5), math.floor(pos.Y + 0.5), math.floor(pos.Z + 0.5))
 end
 
--- Waits until a teleport to `pos` is allowed, then books the slot.
--- Check and booking happen with no yield in between, so two coroutines can't share a slot.
 local function waitTeleportSlot(pos)
     local key = spotKey(pos)
     while not scriptDestroyed do
@@ -672,7 +667,6 @@ local function waitTeleportSlot(pos)
     end
 end
 
--- Teleports `part` to `cf`, respecting the limit. Returns false if it did not happen.
 local function teleportTo(part, cf)
     if scriptDestroyed or not part then return false end
     waitTeleportSlot(cf.Position)
@@ -695,10 +689,7 @@ task.spawn(function()
     end
 end)
 
--- If dead: pauses everything, waits for respawn, goes back to the last position and resumes.
--- Returns true if a pause happened (callers can reset their timers).
 local function pauseIfDead(isBattle)
-    -- Farm and bugrun wait while the Vicious battle is running
     if not isBattle and viciousInProgress then
         local clickBefore = clickOn
         while viciousInProgress and autoFarmOn and not scriptDestroyed do
@@ -732,8 +723,8 @@ end
 
 -- ====== VICIOUS BEE ======
 local VICIOUS_TELE_INTERVAL = 0.5
-local VICIOUS_BATTLE_RADIUS = 25  -- 50x50 area (half-side 25)
-local VICIOUS_DISK_MARGIN = 2     -- extra room beyond the WarningDisk radius
+local VICIOUS_BATTLE_RADIUS = 25
+local VICIOUS_DISK_MARGIN = 2
 
 local function particlesFolder()
     return Workspace:FindFirstChild("Particles")
@@ -765,7 +756,34 @@ local function positionOf(obj)
     return part and part.Position
 end
 
--- Warning disks: position and radius (half of the largest side + margin)
+-- ====== WARNING DISK HISTORY (3s) ======
+-- { pos = Vector3, radius = number, t = os.clock() }
+local warningDiskHistory = {}
+
+local function recordWarningDisks(disks)
+    local now = os.clock()
+    for _, d in ipairs(disks) do
+        table.insert(warningDiskHistory, { pos = d.pos, radius = d.radius, t = now })
+    end
+    while #warningDiskHistory > 0 and (now - warningDiskHistory[1].t) > WARNING_DISK_MEMORY do
+        table.remove(warningDiskHistory, 1)
+    end
+end
+
+local function pointInRecentWarningDisk(x, z, extraMargin)
+    extraMargin = extraMargin or 0
+    local now = os.clock()
+    for _, d in ipairs(warningDiskHistory) do
+        if (now - d.t) <= WARNING_DISK_MEMORY then
+            local dx, dz = x - d.pos.X, z - d.pos.Z
+            if math.sqrt(dx * dx + dz * dz) <= (d.radius + extraMargin) then
+                return true
+            end
+        end
+    end
+    return false
+end
+
 local function warningDisks()
     local list = {}
     local p = particlesFolder()
@@ -786,10 +804,10 @@ local function warningDisks()
             end
         end
     end
+    recordWarningDisks(list)
     return list
 end
 
--- Random point in a 50x50 area around the thorn, outside every WarningDisk
 local function safePointNear(center)
     local disks = warningDisks()
     for _ = 1, 30 do
@@ -802,6 +820,9 @@ local function safePointNear(center)
                 safe = false
                 break
             end
+        end
+        if safe and pointInRecentWarningDisk(x, z, 0) then
+            safe = false
         end
         if safe then return Vector3.new(x, center.Y, z) end
     end
@@ -925,8 +946,6 @@ local function parseHoney(text)
     return num and (num * mult) or nil
 end
 
--- Looks through PlayerGui for any object whose name contains "honey" and whose
--- text holds a number. Returns the value, or nil plus a debug message.
 local function readHoney()
     local lbl = player:FindFirstChild("PlayerGui")
         :FindFirstChild("ScreenGui")
@@ -960,19 +979,14 @@ task.spawn(function()
     while not scriptDestroyed do
         local honey, honeyDebug = readHoney()
         if honey then
-
-		print("[HONEY]", lbl and lbl:GetFullName(), "| Text:", lbl and lbl.Text, "| parsed:", readHoney())
             local now = os.clock()
             honeyStartTime = honeyStartTime or now
 
-            -- Records how much honey went up since the last reading
             if lastHoney and honey > lastHoney then
                 table.insert(honeyGains, { t = now, gain = honey - lastHoney })
             end
             lastHoney = honey
 
-            -- Before 60 min this is the total since the script started;
-            -- after 60 min, old gains drop out and it shows the last 60 min
             while #honeyGains > 0 and (now - honeyGains[1].t) > HONEY_WINDOW_SEC do
                 table.remove(honeyGains, 1)
             end
@@ -996,8 +1010,6 @@ task.spawn(function()
 end)
 
 -- ====== MOVEMENT ======
--- Travel (fields, hive, wealth clock, bugrun) is done by teleport.
--- Walking only happens inside the farm and the perimeter loop.
 local function moveTo(destination)
     pauseIfDead()
     if scriptDestroyed or not autoFarmOn then return false end
@@ -1024,8 +1036,6 @@ local function press1() pcall(function() pressKey(Enum.KeyCode.One) end) end
 local function pressE() pressKey(Enum.KeyCode.E) end
 
 -- ====== DOUBLE SPRINKLER ======
--- Raise 5 studs, place the first sprinkler; drop, move 3 studs sideways,
--- raise 5 studs again, place the second one; then go back to the ground.
 local function placeDoubleSprinkler()
     local hrp = getHRP()
     if not hrp then return end
@@ -1174,8 +1184,6 @@ local function pickNearest()
     return best
 end
 
--- Scans collectibles inside the area and teleports to each one (Token Link first, then nearest).
--- Called every 0.1s during the farm and during the bugrun collection.
 local function collectInArea(center, half)
     if not collectibles or scriptDestroyed or not autoFarmOn then return false end
     local hrpRef = getHRP()
@@ -1211,11 +1219,7 @@ local function collectInArea(center, half)
     return collected
 end
 
--- ====== AUTO TOKEN (independent from the farm) ======
--- Uses a queue like the field's. When a collectible appears inside a 75x75 area
--- centered on the player's position at that moment, it is queued (Token Link first).
--- Teleports to the next one, waits 0.25s, moves on. Never waits for a token to disappear.
--- When the queue is empty, the player is released (the character is not moved).
+-- ====== AUTO TOKEN ======
 local AUTO_TOKEN_HALF = 37.5
 local AUTO_TOKEN_MAX_QUEUE = 20
 local autoTokenQueue = {}
@@ -1228,7 +1232,6 @@ local function autoTokenInQueue(part)
     return false
 end
 
--- Only queues the part if it is inside the 75x75 area around the player right now
 local function queueAutoToken(part)
     if scriptDestroyed or not autoTokenOn then return end
     if not isValidPart(part) then return end
@@ -1244,7 +1247,6 @@ local function queueAutoToken(part)
     end
 end
 
--- Queues the tokens that were already in the area when AUTO TOKEN was turned on
 local function queueExistingAutoToken()
     if not collectibles then return end
     for _, obj in ipairs(collectibles:GetChildren()) do
@@ -1261,7 +1263,6 @@ if collectibles then
     end)
 end
 
--- Rescans every 0.1s while on, so tokens that spawn inside the area are caught
 task.spawn(function()
     while not scriptDestroyed do
         if autoTokenOn then
@@ -1286,14 +1287,12 @@ local function autoTokenCollect()
         if isAlive() then
             local obj = nextAutoToken()
             if not obj then
-                -- Queue is empty: release the player. New tokens in the area will be queued.
                 autoTokenVisited = {}
                 return
             end
             autoTokenVisited[obj] = true
             local hrp = getHRP()
             if hrp then
-                -- Uses only the token's X/Z and keeps the character's current height
                 local target = obj.Position
                 teleportTo(hrp, CFrame.new(target.X, hrp.Position.Y, target.Z))
                 hrp.AssemblyLinearVelocity = Vector3.zero
@@ -1325,7 +1324,7 @@ task.spawn(function()
     end
 end)
 
--- ====== PERIMETER WALK (no token in the area) ======
+-- ====== PERIMETER WALK ======
 local PERIMETER_TOTAL = SQUARE_SIZE * 4
 local perimeterDist = 0
 
@@ -1347,8 +1346,6 @@ local function perimeterPoint(dist)
 end
 
 -- ====== MONSTER ESCAPE ======
--- Maps all alive monsters within the detect radius of the center.
--- Returns a list of their positions.
 local function mapMonstersInRadius(center, radius)
     local monsters = Workspace:FindFirstChild("Monsters")
     local list = {}
@@ -1360,7 +1357,6 @@ local function mapMonstersInRadius(center, radius)
             local dx, dz = p.X - center.X, p.Z - center.Z
             local dist = math.sqrt(dx * dx + dz * dz)
             if dist <= radius then
-                -- Checks the humanoid (if any) is alive
                 local model = obj
                 while model and model.Parent ~= monsters do
                     model = model.Parent
@@ -1379,8 +1375,6 @@ local function mapMonstersInRadius(center, radius)
     return list
 end
 
--- Random point in the 75x75 area around `center`, at least 30 studs from every monster.
--- Returns nil if none is found.
 local function randomSafePoint(center, monsters)
     for _ = 1, 60 do
         local x = center.X + (math.random() * 2 - 1) * ESCAPE_HALF
@@ -1393,6 +1387,9 @@ local function randomSafePoint(center, monsters)
                 break
             end
         end
+        if safe and pointInRecentWarningDisk(x, z, 0) then
+            safe = false
+        end
         if safe then
             return Vector3.new(x, center.Y, z)
         end
@@ -1400,9 +1397,6 @@ local function randomSafePoint(center, monsters)
     return nil
 end
 
--- Runs the escape: teleports randomly in the 75x75 area, staying 30 studs from monsters,
--- for up to 2 minutes or until all monsters die.
--- Returns true if the monsters died, false on timeout or interruption.
 local function runEscape(center, reason)
     reason = reason or "escape"
     setStatus("Escape: mapping monsters within " .. ESCAPE_DETECT_RADIUS .. " studs...")
@@ -1415,10 +1409,10 @@ local function runEscape(center, reason)
     while autoFarmOn and not scriptDestroyed do
         pauseIfDead()
 
-        -- Re-maps the monsters at most every 0.5s
         if os.clock() - lastTele >= ESCAPE_TELE_INTERVAL then
             lastTele = os.clock()
             monsters = mapMonstersInRadius(center, ESCAPE_DETECT_RADIUS)
+            warningDisks() -- alimenta o histórico de WarningDisk
 
             if #monsters == 0 then
                 noMonsterSince = noMonsterSince or os.clock()
@@ -1439,7 +1433,6 @@ local function runEscape(center, reason)
             end
         end
 
-        -- 2 minute timeout
         if os.clock() - startTime >= ESCAPE_TIME_LIMIT then
             setStatus("Escape: 2 min over, leaving the escape.")
             return false
@@ -1454,7 +1447,6 @@ local function runEscape(center, reason)
     return false
 end
 
--- Resets the character when pollen has not risen: on respawn, pauseIfDead() brings it back to the field
 local function resetCharacter()
     lastCFrame = CFrame.new(FIELD_CENTER)
     local char = player.Character
@@ -1498,8 +1490,6 @@ local function farmField()
             lastPollenSeen = nil
         end
 
-        -- Took damage: runs the escape (maps monsters within 200 studs, teleports randomly
-        -- in the 75x75 area staying 30 studs away from them, for up to 2 min or until they die)
         if tookDamage then
             tookDamage = false
             clickOn = false
@@ -1560,7 +1550,6 @@ local function farmField()
         local hrp = getHRP()
         if hrp then
             if currentTarget and isValidPart(currentTarget) and inArea(currentTarget, FIELD_CENTER, HALF_SIDE) then
-                -- Walking (not a teleport): moves toward the target in small steps
                 local destXZ = Vector3.new(currentTarget.Position.X, 0, currentTarget.Position.Z)
                 local curXZ = Vector3.new(hrp.Position.X, 0, hrp.Position.Z)
                 local delta = destXZ - curXZ
@@ -1576,7 +1565,6 @@ local function farmField()
                     currentTarget = nil
                 end
             else
-                -- No token in the area: walks the square instead of standing still
                 local step = FIELD_SPEED * 0.03
                 perimeterDist = (perimeterDist + step) % PERIMETER_TOTAL
                 local pointP = perimeterPoint(perimeterDist)
@@ -1711,7 +1699,6 @@ local function isMonsterAlive(monster)
     return true
 end
 
--- From a monster part, returns the Model that is a direct child of the Monsters folder
 local function monsterModel(part)
     local monsters = Workspace:FindFirstChild("Monsters")
     if not monsters then return nil end
@@ -1747,7 +1734,6 @@ local function runBugrunField(data)
     local topHeight = groundHeight + BUGRUN_ENTRY_HEIGHT
     local entryTime = os.clock()
 
-    -- 1) Hold 30 studs above the field and wait
     local hrpTop = getHRP()
     if hrpTop then
         teleportTo(hrpTop, CFrame.new(data.pos.X, topHeight, data.pos.Z))
@@ -1755,7 +1741,6 @@ local function runBugrunField(data)
     local topStart = os.clock()
     while (os.clock() - topStart) < data.waitTop and autoFarmOn and not scriptDestroyed do
         pauseIfDead()
-        -- Re-holds the position every frame so gravity does not drop the character
         local hT = getHRP()
         if hT then
             hT.CFrame = CFrame.new(data.pos.X, topHeight, data.pos.Z)
@@ -1767,7 +1752,6 @@ local function runBugrunField(data)
     end
     if scriptDestroyed or not autoFarmOn then return false end
 
-    -- 2) Descend to the ground
     setStatus("Bugrun: descending to the ground of the " .. data.name .. "...")
     local descStart = os.clock()
     while (os.clock() - descStart) < BUGRUN_DESCENT_SEC and autoFarmOn and not scriptDestroyed do
@@ -1782,14 +1766,12 @@ local function runBugrunField(data)
     end
     if scriptDestroyed or not autoFarmOn then return false end
 
-    -- 3) Fight: escape logic (random teleports in 75x75, 30 studs from monsters, 2 min max)
     clickOn = true
     local completed = runEscape(data.pos, data.name)
     clickOn = false
 
     if scriptDestroyed or not autoFarmOn then return false end
 
-    -- If the monsters died, collect; on timeout, record the kill and leave without collecting
     if not completed then
         setStatus("Bugrun: 2 min over at the " .. data.name .. ", leaving without collecting.")
         lastKill[data.name] = os.time()
@@ -1874,7 +1856,7 @@ local function mainCycle()
         end
     end
     cycleRunning = false
-    refreshButtons() -- make sure the button reflects the real state
+    refreshButtons()
 end
 
 -- ====== BUTTONS ======
