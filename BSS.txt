@@ -968,6 +968,8 @@ task.spawn(function()
     while not scriptDestroyed do
         local honey, honeyDebug = readHoney()
         if honey then
+		local lbl = findHoneyLabel()
+		print("[HONEY]", lbl and lbl:GetFullName(), "| Text:", lbl and lbl.Text, "| parsed:", readHoney())
             local now = os.clock()
             honeyStartTime = honeyStartTime or now
 
