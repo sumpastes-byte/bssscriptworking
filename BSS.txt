@@ -925,11 +925,11 @@ end
 
 -- Searches PlayerGui recursively for the HoneyMeter, so the exact nesting does not matter
 local function findHoneyLabel()
-    local pg = player:FindFirstChild("PlayerGui")
-    if not pg then return nil end
-    local meter = pg:FindFirstChild("HoneyMeter", true)
-    if not meter then return nil end
-    return meter:FindFirstChildWhichIsA("TextLabel", true)
+    local ok, lbl = pcall(function()
+        return player.PlayerGui.ScreenGui.MeterHUD.HoneyMeter.Bar.TextLabel
+    end)
+    if ok and lbl and lbl:IsA("TextLabel") then return lbl end
+    return nil
 end
 
 local function readHoney()
