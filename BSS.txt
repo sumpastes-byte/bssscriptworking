@@ -928,24 +928,16 @@ end
 -- Looks through PlayerGui for any object whose name contains "honey" and whose
 -- text holds a number. Returns the value, or nil plus a debug message.
 local function readHoney()
-    local pg = player:FindFirstChild("PlayerGui")
-    if not pg then return nil, "PlayerGui not found" end
-    local seen = nil
-    for _, obj in ipairs(pg:GetDescendants()) do
-        if obj:IsA("GuiObject") and string.find(string.lower(obj.Name), "honey") then
-            local labels = obj:IsA("TextLabel") and { obj } or {}
-            for _, d in ipairs(obj:GetDescendants()) do
-                if d:IsA("TextLabel") then table.insert(labels, d) end
-            end
-            for _, lbl in ipairs(labels) do
-                seen = seen or (obj.Name .. " '" .. tostring(lbl.Text) .. "'")
-                local ok, val = pcall(parseHoney, lbl.Text)
-                if ok and val then return val, nil end
-            end
-        end
-    end
-    if seen then return nil, "Found " .. seen .. " but no number" end
-    return nil, "Honey meter not found"
+    local lbl = player:FindFirstChild("PlayerGui")
+        :FindFirstChild("ScreenGui")
+        :FindFirstChild("MeterHUD")
+        :FindFirstChild("HoneyMeter")
+        :FindFirstChild("Bar")
+        :FindFirstChild("TextLabel")
+    if not lbl then return nil, "Honey meter not found" end
+    local val = parseHoney(lbl.Text)
+    if val then return val, nil end
+    return nil, "Invalid honey text: '" .. tostring(lbl.Text) .. "'"
 end
 
 local function formatNumber(n)
@@ -968,7 +960,7 @@ task.spawn(function()
     while not scriptDestroyed do
         local honey, honeyDebug = readHoney()
         if honey then
-		local lbl = findHoneyLabel()
+
 		print("[HONEY]", lbl and lbl:GetFullName(), "| Text:", lbl and lbl.Text, "| parsed:", readHoney())
             local now = os.clock()
             honeyStartTime = honeyStartTime or now
