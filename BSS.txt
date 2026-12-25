@@ -188,7 +188,6 @@ local function disableNoclip()
     end
 end
 
--- Noclip turns off when AUTO FARM turns off, but only after Vicious and bugrun finish
 local noclipPending = false
 task.spawn(function()
     while not scriptDestroyed do
@@ -757,7 +756,6 @@ local function positionOf(obj)
 end
 
 -- ====== WARNING DISK HISTORY (3s) ======
--- { pos = Vector3, radius = number, t = os.clock() }
 local warningDiskHistory = {}
 
 local function recordWarningDisks(disks)
@@ -862,7 +860,6 @@ local function viciousBattle()
     setStatus("Vicious Bee: over, back to normal.")
 end
 
--- Monitor: checks the WTs folder every 1s
 task.spawn(function()
     while not scriptDestroyed do
         if viciousOn and autoFarmOn and not viciousInProgress then
@@ -1184,39 +1181,88 @@ local function pickNearest()
     return best
 end
 
-local function collectInArea(center, half)
-    if not collectibles or scriptDestroyed or not autoFarmOn then return false end
-    local hrpRef = getHRP()
-    if not hrpRef then return false end
+-- ====== NON-BLOCKING TOKEN COLLECTION ======
+local TOKEN_STAY_TIME = 0.1
+local tokenStayUntil = 0
+local tokenStayTarget = nil
 
-    local candidates = {}
+local function queueTokensInArea(center, half)
+    if not collectibles then return end
     for _, obj in ipairs(collectibles:GetChildren()) do
         if obj:IsA("BasePart") and inArea(obj, center, half) and not isVisited(obj) then
-            table.insert(candidates, { part = obj, link = isTokenLink(obj), dist = (obj.Position - hrpRef.Position).Magnitude })
+            queuePart(obj, center, half)
         end
     end
-    if #candidates == 0 then return false end
+end
 
-    table.sort(candidates, function(a, b)
-        if a.link ~= b.link then return a.link end
-        return a.dist < b.dist
-    end)
+-- Returns true if we are still in the 0.1s stay window on a token.
+local function updateTokenStay()
+    if tokenStayTarget then
+        if os.clock() < tokenStayUntil then
+            return true
+        end
+        markVisited(tokenStayTarget)
+        if tokenStayTarget == currentTarget then currentTarget = nil end
+        tokenStayTarget = nil
+        return false
+    end
+    return false
+end
 
-    local collected = false
-    for _, c in ipairs(candidates) do
-        if scriptDestroyed or not autoFarmOn then break end
-        local obj = c.part
-        if isValidPart(obj) and not isVisited(obj) then
-            local hrp = getHRP()
-            if not hrp then break end
-            teleportTo(hrp, CFrame.new(obj.Position) * CFrame.Angles(0, accumulatedRotation, 0))
-            markVisited(obj)
-            if obj == currentTarget then currentTarget = nil end
-            collected = true
-            task.wait(0.05)
+local PERIMETER_TOTAL = SQUARE_SIZE * 4
+local perimeterDist = 0
+
+local function perimeterPoint(dist)
+    dist = dist % PERIMETER_TOTAL
+    local side = math.floor(dist / SQUARE_SIZE)
+    local t = (dist % SQUARE_SIZE) - HALF_SIDE
+    local x, z
+    if side == 0 then
+        x, z = t, -HALF_SIDE
+    elseif side == 1 then
+        x, z = HALF_SIDE, t
+    elseif side == 2 then
+        x, z = -t, HALF_SIDE
+    else
+        x, z = -HALF_SIDE, -t
+    end
+    return Vector3.new(FIELD_CENTER.X + x, FIELD_CENTER.Y, FIELD_CENTER.Z + z)
+end
+
+-- Walks one frame toward currentTarget (or perimeter if none).
+local function stepMovement(center, half, doPerimeter)
+    local hrp = getHRP()
+    if not hrp then return end
+
+    if currentTarget and isValidPart(currentTarget) and inArea(currentTarget, center, half) then
+        local destXZ = Vector3.new(currentTarget.Position.X, 0, currentTarget.Position.Z)
+        local curXZ = Vector3.new(hrp.Position.X, 0, hrp.Position.Z)
+        local delta = destXZ - curXZ
+        local dist = delta.Magnitude
+        if dist > ARRIVE_DIST then
+            local dir = delta.Unit
+            local step = math.min(FIELD_SPEED * 0.03, dist)
+            local newXZ = curXZ + dir * step
+            hrp.CFrame = CFrame.new(newXZ.X, hrp.Position.Y, newXZ.Z) * CFrame.Angles(0, accumulatedRotation, 0)
+        else
+            tokenStayTarget = currentTarget
+            tokenStayUntil = os.clock() + TOKEN_STAY_TIME
+        end
+    elseif doPerimeter then
+        local step = FIELD_SPEED * 0.03
+        perimeterDist = (perimeterDist + step) % PERIMETER_TOTAL
+        local pointP = perimeterPoint(perimeterDist)
+        local curXZ = Vector3.new(hrp.Position.X, 0, hrp.Position.Z)
+        local destXZ = Vector3.new(pointP.X, 0, pointP.Z)
+        local delta = destXZ - curXZ
+        local dist = delta.Magnitude
+        if dist > 0.01 then
+            local dir = delta.Unit
+            local move = math.min(step, dist)
+            local newXZ = curXZ + dir * move
+            hrp.CFrame = CFrame.new(newXZ.X, hrp.Position.Y, newXZ.Z) * CFrame.Angles(0, accumulatedRotation, 0)
         end
     end
-    return collected
 end
 
 -- ====== AUTO TOKEN ======
@@ -1282,25 +1328,48 @@ local function nextAutoToken()
     return nil
 end
 
-local function autoTokenCollect()
-    while autoTokenOn and not scriptDestroyed do
-        if isAlive() then
-            local obj = nextAutoToken()
-            if not obj then
-                autoTokenVisited = {}
-                return
-            end
-            autoTokenVisited[obj] = true
-            local hrp = getHRP()
-            if hrp then
-                local target = obj.Position
-                teleportTo(hrp, CFrame.new(target.X, hrp.Position.Y, target.Z))
-                hrp.AssemblyLinearVelocity = Vector3.zero
-            end
-            task.wait(0.25)
-        else
-            task.wait(0.2)
+local autoTokenTarget = nil
+local autoTokenStayUntil = 0
+local autoTokenStayTarget = nil
+
+local function autoTokenStep()
+    if not autoTokenOn or scriptDestroyed then return end
+    if not isAlive() then return end
+
+    if autoTokenStayTarget then
+        if os.clock() < autoTokenStayUntil then
+            return
         end
+        autoTokenVisited[autoTokenStayTarget] = true
+        autoTokenStayTarget = nil
+        autoTokenTarget = nil
+        return
+    end
+
+    if not autoTokenTarget or not isValidPart(autoTokenTarget) or autoTokenVisited[autoTokenTarget] then
+        autoTokenTarget = nextAutoToken()
+        if not autoTokenTarget then
+            autoTokenVisited = {}
+            return
+        end
+    end
+
+    local hrp = getHRP()
+    if not hrp then return end
+
+    local destXZ = Vector3.new(autoTokenTarget.Position.X, 0, autoTokenTarget.Position.Z)
+    local curXZ = Vector3.new(hrp.Position.X, 0, hrp.Position.Z)
+    local delta = destXZ - curXZ
+    local dist = delta.Magnitude
+    if dist > ARRIVE_DIST then
+        local dir = delta.Unit
+        local step = math.min(FIELD_SPEED * 0.03, dist)
+        local newXZ = curXZ + dir * step
+        hrp.CFrame = CFrame.new(newXZ.X, hrp.Position.Y, newXZ.Z) * CFrame.Angles(0, accumulatedRotation, 0)
+    else
+        hrp.CFrame = CFrame.new(autoTokenTarget.Position.X, hrp.Position.Y, autoTokenTarget.Position.Z) * CFrame.Angles(0, accumulatedRotation, 0)
+        autoTokenStayTarget = autoTokenTarget
+        autoTokenStayUntil = os.clock() + TOKEN_STAY_TIME
     end
 end
 
@@ -1312,38 +1381,21 @@ task.spawn(function()
                 wasOn = true
                 queueExistingAutoToken()
             end
-            autoTokenCollect()
+            if not autoFarmOn then
+                autoTokenStep()
+            end
         else
             if wasOn then
                 autoTokenQueue = {}
                 autoTokenVisited = {}
+                autoTokenTarget = nil
+                autoTokenStayTarget = nil
             end
             wasOn = false
         end
-        task.wait(0.1)
+        task.wait(0.03)
     end
 end)
-
--- ====== PERIMETER WALK ======
-local PERIMETER_TOTAL = SQUARE_SIZE * 4
-local perimeterDist = 0
-
-local function perimeterPoint(dist)
-    dist = dist % PERIMETER_TOTAL
-    local side = math.floor(dist / SQUARE_SIZE)
-    local t = (dist % SQUARE_SIZE) - HALF_SIDE
-    local x, z
-    if side == 0 then
-        x, z = t, -HALF_SIDE
-    elseif side == 1 then
-        x, z = HALF_SIDE, t
-    elseif side == 2 then
-        x, z = -t, HALF_SIDE
-    else
-        x, z = -HALF_SIDE, -t
-    end
-    return Vector3.new(FIELD_CENTER.X + x, FIELD_CENTER.Y, FIELD_CENTER.Z + z)
-end
 
 -- ====== MONSTER ESCAPE ======
 local function mapMonstersInRadius(center, radius)
@@ -1412,7 +1464,7 @@ local function runEscape(center, reason)
         if os.clock() - lastTele >= ESCAPE_TELE_INTERVAL then
             lastTele = os.clock()
             monsters = mapMonstersInRadius(center, ESCAPE_DETECT_RADIUS)
-            warningDisks() -- alimenta o histórico de WarningDisk
+            warningDisks()
 
             if #monsters == 0 then
                 noMonsterSince = noMonsterSince or os.clock()
@@ -1460,6 +1512,8 @@ local function farmField()
     bugrunInProgress = false
     perimeterDist = 0
     tookDamage = false
+    tokenStayTarget = nil
+    tokenStayUntil = 0
     setStatus("Going to the center of the field...")
     moveTo(FIELD_CENTER)
     if scriptDestroyed or not autoFarmOn then return end
@@ -1468,20 +1522,14 @@ local function farmField()
     placeDoubleSprinkler()
     task.wait(0.2)
 
-    if collectibles then
-        for _, obj in ipairs(collectibles:GetChildren()) do
-            if obj:IsA("BasePart") and inArea(obj, FIELD_CENTER, HALF_SIDE) then
-                queuePart(obj, FIELD_CENTER, HALF_SIDE)
-            end
-        end
-    end
+    queueTokensInArea(FIELD_CENTER, HALF_SIDE)
 
     clickOn = true
     local lastSpin = os.clock()
     local lastPollenGain = os.clock()
     local lastPollenSeen = nil
     local lastPollenCheck = os.clock()
-    local lastTeleportCheck = 0
+    local lastTokenCheck = 0
 
     while autoFarmOn and not scriptDestroyed do
         clickOn = true
@@ -1515,70 +1563,46 @@ local function farmField()
             end
         end
 
-        if os.clock() - lastTeleportCheck >= 0.1 then
-            lastTeleportCheck = os.clock()
-            collectInArea(FIELD_CENTER, HALF_SIDE)
+        if os.clock() - lastTokenCheck >= 0.1 then
+            lastTokenCheck = os.clock()
+            queueTokensInArea(FIELD_CENTER, HALF_SIDE)
         end
 
-        if checkPollen90() then
-            setStatus("Pollen target reached! Going back to the hive...")
-            break
+        -- Pula o movimento enquanto estiver no tempo de 0.1s parado no token
+        local skipMove = false
+        if updateTokenStay() then
+            skipMove = true
         end
 
-        if os.clock() - lastSpin >= SPIN_INTERVAL then
-            accumulatedRotation += math.rad(90)
-            lastSpin = os.clock()
-            local hrp = getHRP()
-            if hrp then
-                teleportTo(hrp, CFrame.new(hrp.Position) * CFrame.Angles(0, accumulatedRotation, 0))
+        if not skipMove then
+            if checkPollen90() then
+                setStatus("Pollen target reached! Going back to the hive...")
+                break
             end
-        end
 
-        if currentTarget and (not isValidPart(currentTarget) or not inArea(currentTarget, FIELD_CENTER, HALF_SIDE)) then
-            currentTarget = nil
-        end
-
-        if not currentTarget then
-            currentTarget = pickNearest()
-            if currentTarget then
-                for i, p in ipairs(targetQueue) do
-                    if p == currentTarget then table.remove(targetQueue, i); break end
+            if os.clock() - lastSpin >= SPIN_INTERVAL then
+                accumulatedRotation += math.rad(90)
+                lastSpin = os.clock()
+                local hrp = getHRP()
+                if hrp then
+                    teleportTo(hrp, CFrame.new(hrp.Position) * CFrame.Angles(0, accumulatedRotation, 0))
                 end
             end
-        end
 
-        local hrp = getHRP()
-        if hrp then
-            if currentTarget and isValidPart(currentTarget) and inArea(currentTarget, FIELD_CENTER, HALF_SIDE) then
-                local destXZ = Vector3.new(currentTarget.Position.X, 0, currentTarget.Position.Z)
-                local curXZ = Vector3.new(hrp.Position.X, 0, hrp.Position.Z)
-                local delta = destXZ - curXZ
-                local dist = delta.Magnitude
-                if dist > ARRIVE_DIST then
-                    local dir = delta.Unit
-                    local step = math.min(FIELD_SPEED * 0.03, dist)
-                    local newXZ = curXZ + dir * step
-                    hrp.CFrame = CFrame.new(newXZ.X, hrp.Position.Y, newXZ.Z) * CFrame.Angles(0, accumulatedRotation, 0)
-                else
-                    markVisited(currentTarget)
-                    task.wait(TARGET_WAIT)
-                    currentTarget = nil
-                end
-            else
-                local step = FIELD_SPEED * 0.03
-                perimeterDist = (perimeterDist + step) % PERIMETER_TOTAL
-                local pointP = perimeterPoint(perimeterDist)
-                local curXZ = Vector3.new(hrp.Position.X, 0, hrp.Position.Z)
-                local destXZ = Vector3.new(pointP.X, 0, pointP.Z)
-                local delta = destXZ - curXZ
-                local dist = delta.Magnitude
-                if dist > 0.01 then
-                    local dir = delta.Unit
-                    local move = math.min(step, dist)
-                    local newXZ = curXZ + dir * move
-                    hrp.CFrame = CFrame.new(newXZ.X, hrp.Position.Y, newXZ.Z) * CFrame.Angles(0, accumulatedRotation, 0)
+            if currentTarget and (not isValidPart(currentTarget) or not inArea(currentTarget, FIELD_CENTER, HALF_SIDE)) then
+                currentTarget = nil
+            end
+
+            if not currentTarget then
+                currentTarget = pickNearest()
+                if currentTarget then
+                    for i, p in ipairs(targetQueue) do
+                        if p == currentTarget then table.remove(targetQueue, i); break end
+                    end
                 end
             end
+
+            stepMovement(FIELD_CENTER, HALF_SIDE, true)
         end
 
         setStatus(string.format("Target: %s | Queue: %d",
@@ -1590,6 +1614,8 @@ local function farmField()
     clickOn = false
     visited = {}
     targetQueue = {}
+    currentTarget = nil
+    tokenStayTarget = nil
 end
 
 -- ====== GO TO HIVE ======
@@ -1732,7 +1758,6 @@ local function runBugrunField(data)
 
     local groundHeight = data.pos.Y
     local topHeight = groundHeight + BUGRUN_ENTRY_HEIGHT
-    local entryTime = os.clock()
 
     local hrpTop = getHRP()
     if hrpTop then
@@ -1784,15 +1809,47 @@ local function runBugrunField(data)
     visited = {}
     targetQueue = {}
     currentTarget = nil
+    tokenStayTarget = nil
+    tokenStayUntil = 0
+
+    -- Teleporta UMA vez para voltar à área dos collectibles
+    local hrpCollect = getHRP()
+    if hrpCollect then
+        teleportTo(hrpCollect, CFrame.new(data.pos) * CFrame.Angles(0, accumulatedRotation, 0))
+        hrpCollect.AssemblyLinearVelocity = Vector3.zero
+    end
+    task.wait(0.2)
+
+    queueTokensInArea(bugrunCurrentArea, BUGRUN_COLLECT_HALF)
 
     local collectStart = os.clock()
-    local lastTeleportCheck = 0
+    local lastCheck = 0
     while (os.clock() - collectStart) < BUGRUN_COLLECT_TIME and autoFarmOn and not scriptDestroyed do
         if pauseIfDead() then collectStart = os.clock() end
-        if os.clock() - lastTeleportCheck >= 0.1 then
-            lastTeleportCheck = os.clock()
-            collectInArea(bugrunCurrentArea, BUGRUN_COLLECT_HALF)
+
+        if os.clock() - lastCheck >= 0.1 then
+            lastCheck = os.clock()
+            queueTokensInArea(bugrunCurrentArea, BUGRUN_COLLECT_HALF)
         end
+
+        local skipMove = false
+        if updateTokenStay() then
+            skipMove = true
+        end
+
+        if not skipMove then
+            if not currentTarget then
+                currentTarget = pickNearest()
+                if currentTarget then
+                    for i, p in ipairs(targetQueue) do
+                        if p == currentTarget then table.remove(targetQueue, i); break end
+                    end
+                end
+            end
+
+            stepMovement(bugrunCurrentArea, BUGRUN_COLLECT_HALF, false)
+        end
+
         task.wait(0.03)
     end
 
@@ -1911,6 +1968,8 @@ btnAutoToken.MouseButton1Click:Connect(function()
     autoTokenOn = not autoTokenOn
     if not autoTokenOn then
         autoTokenVisited = {}
+        autoTokenTarget = nil
+        autoTokenStayTarget = nil
     end
     refreshButtons()
 end)
