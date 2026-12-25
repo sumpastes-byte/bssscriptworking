@@ -138,7 +138,9 @@ local lastKill = {} -- field name -> os.time() of last kill/visit
 
 -- ====== HONEY ======
 local HONEY_WINDOW_SEC = 3600
-local honeyHistory = {}
+local lastHoney = nil
+local honeyStartTime = nil
+local honeyGains = {} -- { t = os.clock(), gain = honey gained at that moment }
 
 -- ====== NOCLIP ======
 local noclipOn = true
@@ -547,7 +549,7 @@ local honeyTitle = Instance.new("TextLabel")
 honeyTitle.Size = UDim2.new(1, -28, 0, 18)
 honeyTitle.Position = UDim2.new(0, 18, 0, 8)
 honeyTitle.BackgroundTransparency = 1
-honeyTitle.Text = "HONEY / HOUR"
+honeyTitle.Text = "HONEY GAINED"
 honeyTitle.TextColor3 = COLOR_YELLOW
 honeyTitle.Font = Enum.Font.GothamBold
 honeyTitle.TextSize = 11
@@ -923,23 +925,27 @@ local function parseHoney(text)
     return num and (num * mult) or nil
 end
 
--- Searches PlayerGui recursively for the HoneyMeter, so the exact nesting does not matter
-local function findHoneyLabel()
-    local ok, lbl = pcall(function()
-        return player.PlayerGui.ScreenGui.MeterHUD.HoneyMeter.Bar.TextLabel
-    end)
-    if ok and lbl and lbl:IsA("TextLabel") then return lbl end
-    return nil
-end
-
+-- Looks through PlayerGui for any object whose name contains "honey" and whose
+-- text holds a number. Returns the value, or nil plus a debug message.
 local function readHoney()
-    local ok, val = pcall(function()
-        local lbl = findHoneyLabel()
-        if not lbl then return nil end
-        return parseHoney(lbl.Text)
-    end)
-    if ok then return val end
-    return nil
+    local pg = player:FindFirstChild("PlayerGui")
+    if not pg then return nil, "PlayerGui not found" end
+    local seen = nil
+    for _, obj in ipairs(pg:GetDescendants()) do
+        if obj:IsA("GuiObject") and string.find(string.lower(obj.Name), "honey") then
+            local labels = obj:IsA("TextLabel") and { obj } or {}
+            for _, d in ipairs(obj:GetDescendants()) do
+                if d:IsA("TextLabel") then table.insert(labels, d) end
+            end
+            for _, lbl in ipairs(labels) do
+                seen = seen or (obj.Name .. " '" .. tostring(lbl.Text) .. "'")
+                local ok, val = pcall(parseHoney, lbl.Text)
+                if ok and val then return val, nil end
+            end
+        end
+    end
+    if seen then return nil, "Found " .. seen .. " but no number" end
+    return nil, "Honey meter not found"
 end
 
 local function formatNumber(n)
@@ -960,27 +966,36 @@ end
 
 task.spawn(function()
     while not scriptDestroyed do
-        local honey = readHoney()
+        local honey, honeyDebug = readHoney()
         if honey then
             local now = os.clock()
-            table.insert(honeyHistory, { t = now, v = honey })
-            while #honeyHistory > 1 and (now - honeyHistory[1].t) > HONEY_WINDOW_SEC do
-                table.remove(honeyHistory, 1)
-            end
-            local base = honeyHistory[1]
-            local elapsed = now - base.t
-            local gained = math.max(0, honey - base.v)
+            honeyStartTime = honeyStartTime or now
 
-            if elapsed >= 5 then
-                honeyRateLabel.Text = formatNumber(gained / elapsed * 3600) .. " /h"
-            else
-                honeyRateLabel.Text = "-- /h"
+            -- Records how much honey went up since the last reading
+            if lastHoney and honey > lastHoney then
+                table.insert(honeyGains, { t = now, gain = honey - lastHoney })
             end
-            honeyTimeLabel.Text = string.format("Gained: %s | Window: %s",
-                formatNumber(gained), formatTime(math.min(elapsed, HONEY_WINDOW_SEC)))
+            lastHoney = honey
+
+            -- Before 60 min this is the total since the script started;
+            -- after 60 min, old gains drop out and it shows the last 60 min
+            while #honeyGains > 0 and (now - honeyGains[1].t) > HONEY_WINDOW_SEC do
+                table.remove(honeyGains, 1)
+            end
+            local total = 0
+            for _, g in ipairs(honeyGains) do
+                total += g.gain
+            end
+
+            honeyRateLabel.Text = formatNumber(total)
+            if now - honeyStartTime >= HONEY_WINDOW_SEC then
+                honeyTimeLabel.Text = "Last 60 min"
+            else
+                honeyTimeLabel.Text = "Since start"
+            end
         else
-            honeyRateLabel.Text = "-- /h"
-            honeyTimeLabel.Text = "Honey meter not found"
+            honeyRateLabel.Text = "--"
+            honeyTimeLabel.Text = honeyDebug or "Honey meter not found"
         end
         task.wait(1)
     end
