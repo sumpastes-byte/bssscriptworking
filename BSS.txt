@@ -65,7 +65,9 @@ local BUGRUN_FIELDS = {
 -- ====== BUGRUN CONFIG ======
 local BUGRUN_HALF = 25
 local BUGRUN_COLLECT_HALF = 50
-local BUGRUN_COLLECT_TIME = 5
+local BUGRUN_COLLECT_TIME = 15 -- coleta: sai após 15s ou quando não houver mais especial na área
+local BUGRUN_FIGHT_TIME = 20 -- tempo máx de luta em qualquer field da bugrun
+local VICIOUS_MAX_FIGHT_TIME = 900 -- 15 min: se a Vicious não morrer, volta pro farm
 local BUGRUN_ENTRY_HEIGHT = 30
 local BUGRUN_DESCENT_SEC = 1
 local BUGRUN_FIGHT_HALF = 37.5
@@ -914,7 +916,12 @@ local function viciousBattle()
     setStatus("Vicious Bee: battle started!")
 
     local lastTele = 0
+    local battleStart = os.clock()
     while viciousOn and autoFarmOn and not scriptDestroyed do
+        if os.clock() - battleStart >= VICIOUS_MAX_FIGHT_TIME then
+            setStatus("Vicious Bee: 15 min de luta, voltando pro farm.")
+            break
+        end
         pauseIfDead(true)
         local thorns = viciousThorns()
         if #thorns == 0 then break end
@@ -1674,8 +1681,9 @@ local function randomSafePoint(center, monsters)
     return nil
 end
 
-local function runEscape(center, reason)
+local function runEscape(center, reason, timeLimit)
     reason = reason or "escape"
+    timeLimit = timeLimit or ESCAPE_TIME_LIMIT
     setStatus("Escape: mapping monsters within " .. ESCAPE_DETECT_RADIUS .. " studs...")
 
     local startTime = os.clock()
@@ -1710,12 +1718,12 @@ local function runEscape(center, reason)
             end
         end
 
-        if os.clock() - startTime >= ESCAPE_TIME_LIMIT then
-            setStatus("Escape: 2 min over, leaving the escape.")
+        if os.clock() - startTime >= timeLimit then
+            setStatus("Escape: time over, leaving the escape.")
             return false
         end
 
-        local remaining = math.ceil(ESCAPE_TIME_LIMIT - (os.clock() - startTime))
+        local remaining = math.ceil(timeLimit - (os.clock() - startTime))
         setStatus(string.format("Escape (%s): %d monsters in radius | %ds left",
             reason, #monsters, remaining))
         task.wait(0.03)
@@ -2013,6 +2021,17 @@ local function aliveMonstersInArea(center, half)
     return list
 end
 
+-- true se ainda existe algum collectible especial (link/especial) dentro da área de coleta
+local function specialInArea(center, half)
+    if not collectibles then return false end
+    for _, obj in ipairs(collectibles:GetChildren()) do
+        if obj:IsA("BasePart") and inArea(obj, center, half) and bugrunCanCollect(obj) then
+            return true
+        end
+    end
+    return false
+end
+
 local function runBugrunField(data)
     setStatus("Bugrun: going to the " .. data.name)
     local moved = moveTo(data.pos)
@@ -2058,13 +2077,13 @@ local function runBugrunField(data)
     if scriptDestroyed or not autoFarmOn then return false end
 
     clickOn = true
-    local completed = runEscape(data.pos, data.name)
+    local completed = runEscape(data.pos, data.name, BUGRUN_FIGHT_TIME)
     clickOn = false
 
     if scriptDestroyed or not autoFarmOn then return false end
 
     if not completed then
-        setStatus("Bugrun: 2 min over at the " .. data.name .. ", leaving without collecting.")
+        setStatus("Bugrun: tempo de luta esgotou no " .. data.name .. ", saindo sem coletar.")
         lastKill[data.name] = os.time()
         return true
     end
@@ -2093,7 +2112,8 @@ local function runBugrunField(data)
 
     local collectStart = os.clock()
     local lastCheck = 0
-    while (os.clock() - collectStart) < BUGRUN_COLLECT_TIME and autoFarmOn and not scriptDestroyed do
+    while (os.clock() - collectStart) < BUGRUN_COLLECT_TIME and autoFarmOn and not scriptDestroyed
+        and specialInArea(bugrunCurrentArea, BUGRUN_COLLECT_HALF) do
         if pauseIfDead() then collectStart = os.clock() end
 
         if os.clock() - lastCheck >= 0.1 then
