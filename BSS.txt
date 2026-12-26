@@ -44,6 +44,30 @@ local GINGERBREAD_POS = Vector3.new(-202.49, 2.62, 95.63)
 local ANT_PASS_POS     = Vector3.new(128.54, 29.46, 493.82)
 local SPECIAL_ITEM_COOLDOWN = 7200 -- 2 horas
 
+-- ====== TOYS / VICIOUS (config) ======
+local X = {
+    toys = {
+        wealth      = { name = "Wealth Clock",            cooldown = 3600, fallback = WEALTH_CLOCK_POS },
+        gingerbread = { name = "Gingerbread House",       cooldown = 7200, fallback = GINGERBREAD_POS },
+        antPass     = { name = "Free Ant Pass Dispenser", cooldown = 7200, fallback = ANT_PASS_POS },
+        stockings   = { name = "Stockings",               cooldown = 3600 },
+        honeyWreath = { name = "Honey Bee Wreath",        cooldown = 1800 },
+    },
+    cooldownState = {},   -- chave -> os.time() da última vez que o item foi usado
+    enabled = { stockings = true, honeyWreath = true }, -- botões da GUI
+    burstDelay = 9,      -- stockings e honey wreath: espera 9s depois do useToy (1s) = 10s depois de apertar E
+    burstHalf = 15,      -- burst de token: quadrado 15x15 em volta do item
+    burstMin = 10,         -- coleta ativa por pelo menos 5s
+    burstMax = 20,        -- e no máximo 10s
+    visionHalf = 75,      -- área 150x150 para procurar tokens Impale/Rage na vicious
+    keepDist = 50,        -- farm: distância mínima do monstro no escape (dentro do CENTRO FIELD)
+    heightAbove = 8,      -- vicious: 8 studs acima do chão (WaitingThorn)
+    teleHalf = 25,        -- vicious: teleporte aleatório dentro de 50x50 em volta da bee
+    checkInterval = 0.01, -- checagem dos discos e do caminho na vicious
+    impaleId = 2319083910,
+    rageId = 1442700745,
+}
+
 -- ====== BUGRUN DATA (spawn time in seconds) ======
 local SPAWN_SAFETY = 30 -- +30s of safety margin
 
@@ -86,7 +110,7 @@ local ESCAPE_TIME_LIMIT = 120
 local ESCAPE_NO_MONSTER_SEC = 3
 
 -- ====== WARNING DISK MEMORY ======
-local WARNING_DISK_MEMORY = 3
+local WARNING_DISK_MEMORY = 2.5
 
 -- ====== TELEPORT LIMIT ======
 local TP_MAX_PER_SECOND = 2
@@ -107,10 +131,8 @@ local hasCollectedAntPass = false
 local scriptDestroyed = false
 local clickOn = false
 local accumulatedRotation = 0
-local viciousOn = false
+local viciousOn = true
 local viciousInProgress = false
-local autoTokenOn = false
-local autoTokenSpecialOn = false -- NOVO: auto token especial
 local cycleRunning = false
 
 -- ====== DEATH / PAUSE ======
@@ -245,123 +267,227 @@ screenGui.IgnoreGuiInset = true
 screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 screenGui.Parent = player:WaitForChild("PlayerGui")
 
-local COLOR_BG        = Color3.fromRGB(26, 28, 38)
-local COLOR_PANEL     = Color3.fromRGB(38, 41, 55)
-local COLOR_PANEL_2   = Color3.fromRGB(52, 56, 74)
-local COLOR_BORDER    = Color3.fromRGB(70, 76, 98)
-local COLOR_TEXT      = Color3.fromRGB(232, 236, 245)
-local COLOR_TEXT_DIM  = Color3.fromRGB(150, 158, 178)
-local COLOR_YELLOW    = Color3.fromRGB(250, 190, 40)
-local COLOR_GREEN     = Color3.fromRGB(52, 168, 96)
-local COLOR_RED       = Color3.fromRGB(200, 62, 62)
-local COLOR_BLUE      = Color3.fromRGB(58, 130, 220)
-local COLOR_PURPLE    = Color3.fromRGB(140, 85, 210)
-local COLOR_CYAN      = Color3.fromRGB(40, 170, 178)
-local COLOR_GRAY      = Color3.fromRGB(96, 104, 124)
-local COLOR_WHITE     = Color3.fromRGB(255, 255, 255)
-local COLOR_SPECIAL   = Color3.fromRGB(110, 244, 240) -- ciano neon
+local COLOR_BG       = Color3.fromRGB(22, 24, 32)
+local COLOR_PANEL    = Color3.fromRGB(33, 36, 48)
+local COLOR_PANEL_2  = Color3.fromRGB(46, 50, 66)
+local COLOR_BORDER   = Color3.fromRGB(62, 68, 88)
+local COLOR_TEXT     = Color3.fromRGB(232, 236, 245)
+local COLOR_TEXT_DIM = Color3.fromRGB(138, 146, 168)
+local COLOR_YELLOW   = Color3.fromRGB(250, 190, 40)
+local COLOR_GREEN    = Color3.fromRGB(52, 168, 96)
+local COLOR_RED      = Color3.fromRGB(200, 62, 62)
+local COLOR_BLUE     = Color3.fromRGB(58, 130, 220)
+local COLOR_PURPLE   = Color3.fromRGB(140, 85, 210)
+local COLOR_GRAY     = Color3.fromRGB(64, 70, 88)
+local COLOR_WHITE    = Color3.fromRGB(255, 255, 255)
 
--- ====== LAYOUT (horizontal) ======
-local FRAME_W   = 480      -- largura da janela (proporção 4:3)
-local FRAME_H   = 360      -- altura da janela (3/4 da largura)
-local TITLE_H   = 44
-local LEFT_W    = 220      -- faixa superior esquerda: hive + status
-local COL_GAP   = 12
-local BTN_COLS  = 3
-local BTN_W     = 148      -- largura de cada botão (3 x 148 + 2 x 6 = 456px)
-local BTN_H     = 46       -- altura de cada botão
-local BTN_GAP   = 6
-local GRID_Y    = 132      -- grade de botões começa abaixo da faixa superior
+local COLOR_PINK    = Color3.fromRGB(255, 150, 200)
+local COLOR_ORANGE  = Color3.fromRGB(245, 135, 40)
 
--- Janela horizontal
+-- layout compacto
+local FRAME_W, FRAME_H, TITLE_H = 300, 306, 36
+local PAD = 10
+local BTN_H, BTN_GAP = 28, 6
+local BTN_W = (FRAME_W - PAD * 2 - BTN_GAP) / 2
+local GRID_Y = 96 -- y da grade dentro do conteúdo (abaixo do status e do honey)
+
+local function addCorner(parent, radius)
+    local c = Instance.new("UICorner")
+    c.CornerRadius = UDim.new(0, radius)
+    c.Parent = parent
+end
+
+local function addStroke(parent, color, transparency)
+    local st = Instance.new("UIStroke")
+    st.Color = color
+    st.Thickness = 1
+    st.Transparency = transparency or 0.4
+    st.Parent = parent
+end
+
+-- janela
 local frame = Instance.new("Frame")
 frame.Size = UDim2.new(0, FRAME_W, 0, FRAME_H)
-frame.Position = UDim2.new(0, 24, 0, 24)
+frame.Position = UDim2.new(0, 20, 0, 20)
 frame.BackgroundColor3 = COLOR_BG
 frame.BorderSizePixel = 0
 frame.Active = true
 frame.ClipsDescendants = true
 frame.Parent = screenGui
+addCorner(frame, 12)
+addStroke(frame, COLOR_BORDER, 0.3)
 
-local frameCorner = Instance.new("UICorner")
-frameCorner.CornerRadius = UDim.new(0, 16)
-frameCorner.Parent = frame
-
-local frameStroke = Instance.new("UIStroke")
-frameStroke.Color = COLOR_BORDER
-frameStroke.Thickness = 1.5
-frameStroke.Transparency = 0.3
-frameStroke.Parent = frame
-
--- Degradê sutil de fundo (mais claro em cima)
 local frameGradient = Instance.new("UIGradient")
 frameGradient.Rotation = 90
-frameGradient.Color = ColorSequence.new(
-    Color3.fromRGB(38, 42, 56),
-    Color3.fromRGB(22, 24, 32)
-)
+frameGradient.Color = ColorSequence.new(Color3.fromRGB(36, 39, 52), Color3.fromRGB(20, 22, 29))
 frameGradient.Parent = frame
 
+-- barra de título
 local titleBar = Instance.new("Frame")
-titleBar.Size = UDim2.new(1, 0, 0, 44)
+titleBar.Size = UDim2.new(1, 0, 0, TITLE_H)
 titleBar.BackgroundColor3 = COLOR_PANEL
 titleBar.BorderSizePixel = 0
 titleBar.Parent = frame
 
-local titleBarCorner = Instance.new("UICorner")
-titleBarCorner.CornerRadius = UDim.new(0, 14)
-titleBarCorner.Parent = titleBar
-
-local titleBarFill = Instance.new("Frame")
-titleBarFill.Size = UDim2.new(1, 0, 0, 22)
-titleBarFill.Position = UDim2.new(0, 0, 1, -22)
-titleBarFill.BackgroundColor3 = COLOR_PANEL
-titleBarFill.BorderSizePixel = 0
-titleBarFill.Parent = titleBar
-
-local titleBarLine = Instance.new("Frame")
-titleBarLine.Size = UDim2.new(1, -24, 0, 1)
-titleBarLine.Position = UDim2.new(0, 12, 1, 0)
-titleBarLine.BackgroundColor3 = COLOR_BORDER
-titleBarLine.BorderSizePixel = 0
-titleBarLine.Parent = titleBar
-
 local dot = Instance.new("Frame")
-dot.Size = UDim2.new(0, 10, 0, 10)
-dot.Position = UDim2.new(0, 16, 0.5, -5)
+dot.Size = UDim2.new(0, 8, 0, 8)
+dot.Position = UDim2.new(0, 12, 0.5, -4)
 dot.BackgroundColor3 = COLOR_YELLOW
 dot.BorderSizePixel = 0
 dot.Parent = titleBar
-local dotCorner = Instance.new("UICorner")
-dotCorner.CornerRadius = UDim.new(1, 0)
-dotCorner.Parent = dot
+addCorner(dot, 4)
 
 local title = Instance.new("TextLabel")
 title.Size = UDim2.new(1, -60, 1, 0)
-title.Position = UDim2.new(0, 34, 0, 0)
+title.Position = UDim2.new(0, 28, 0, 0)
 title.BackgroundTransparency = 1
-title.Text = "BSS Auto Farm + Bugrun"
+title.Text = "BSS Farm"
 title.TextColor3 = COLOR_TEXT
 title.Font = Enum.Font.GothamBold
-title.TextSize = 15
+title.TextSize = 13
 title.TextXAlignment = Enum.TextXAlignment.Left
 title.Parent = titleBar
 
 local minimizeBtn = Instance.new("TextButton")
-minimizeBtn.Size = UDim2.new(0, 26, 0, 26)
-minimizeBtn.Position = UDim2.new(1, -34, 0.5, -13)
+minimizeBtn.Size = UDim2.new(0, 22, 0, 22)
+minimizeBtn.Position = UDim2.new(1, -30, 0.5, -11)
 minimizeBtn.BackgroundColor3 = COLOR_PANEL_2
 minimizeBtn.TextColor3 = COLOR_TEXT_DIM
 minimizeBtn.Text = "–"
 minimizeBtn.Font = Enum.Font.GothamBold
-minimizeBtn.TextSize = 16
+minimizeBtn.TextSize = 14
 minimizeBtn.AutoButtonColor = false
 minimizeBtn.Parent = titleBar
-local minCorner = Instance.new("UICorner")
-minCorner.CornerRadius = UDim.new(0, 8)
-minCorner.Parent = minimizeBtn
+addCorner(minimizeBtn, 6)
 
--- Drag
+-- conteúdo (abaixo da barra de título)
+local content = Instance.new("Frame")
+content.Size = UDim2.new(1, 0, 1, -TITLE_H)
+content.Position = UDim2.new(0, 0, 0, TITLE_H)
+content.BackgroundTransparency = 1
+content.Parent = frame
+
+-- status
+local statusBox = Instance.new("Frame")
+statusBox.Position = UDim2.new(0, PAD, 0, 8)
+statusBox.Size = UDim2.new(1, -PAD * 2, 0, 26)
+statusBox.BackgroundColor3 = COLOR_PANEL
+statusBox.BorderSizePixel = 0
+statusBox.Parent = content
+addCorner(statusBox, 7)
+
+local statusLabel = Instance.new("TextLabel")
+statusLabel.Size = UDim2.new(1, -16, 1, 0)
+statusLabel.Position = UDim2.new(0, 8, 0, 0)
+statusLabel.BackgroundTransparency = 1
+statusLabel.Text = "Status: ready"
+statusLabel.TextColor3 = COLOR_TEXT
+statusLabel.Font = Enum.Font.GothamMedium
+statusLabel.TextSize = 10
+statusLabel.TextXAlignment = Enum.TextXAlignment.Left
+statusLabel.TextTruncate = Enum.TextTruncate.AtEnd
+statusLabel.Parent = statusBox
+
+-- honey
+local honeyFrame = Instance.new("Frame")
+honeyFrame.Position = UDim2.new(0, PAD, 0, 42)
+honeyFrame.Size = UDim2.new(1, -PAD * 2, 0, 46)
+honeyFrame.BackgroundColor3 = COLOR_PANEL
+honeyFrame.BorderSizePixel = 0
+honeyFrame.Parent = content
+addCorner(honeyFrame, 7)
+
+local honeyTitle = Instance.new("TextLabel")
+honeyTitle.Size = UDim2.new(0.5, 0, 0, 12)
+honeyTitle.Position = UDim2.new(0, 10, 0, 6)
+honeyTitle.BackgroundTransparency = 1
+honeyTitle.Text = "HONEY GAINED"
+honeyTitle.TextColor3 = COLOR_YELLOW
+honeyTitle.Font = Enum.Font.GothamBold
+honeyTitle.TextSize = 9
+honeyTitle.TextXAlignment = Enum.TextXAlignment.Left
+honeyTitle.Parent = honeyFrame
+
+local honeyTimeLabel = Instance.new("TextLabel")
+honeyTimeLabel.Size = UDim2.new(0.5, -10, 0, 12)
+honeyTimeLabel.Position = UDim2.new(0.5, 0, 0, 6)
+honeyTimeLabel.BackgroundTransparency = 1
+honeyTimeLabel.Text = "--"
+honeyTimeLabel.TextColor3 = COLOR_TEXT_DIM
+honeyTimeLabel.Font = Enum.Font.GothamMedium
+honeyTimeLabel.TextSize = 9
+honeyTimeLabel.TextXAlignment = Enum.TextXAlignment.Right
+honeyTimeLabel.Parent = honeyFrame
+
+local honeyRateLabel = Instance.new("TextLabel")
+honeyRateLabel.Size = UDim2.new(1, -20, 0, 20)
+honeyRateLabel.Position = UDim2.new(0, 10, 0, 19)
+honeyRateLabel.BackgroundTransparency = 1
+honeyRateLabel.Text = "--"
+honeyRateLabel.TextColor3 = COLOR_TEXT
+honeyRateLabel.Font = Enum.Font.GothamBold
+honeyRateLabel.TextSize = 18
+honeyRateLabel.TextXAlignment = Enum.TextXAlignment.Left
+honeyRateLabel.Parent = honeyFrame
+
+-- botões
+local baseColors = setmetatable({}, { __mode = "k" })
+local hovered = {}
+
+local function refreshButtonColor(btn)
+    local base = baseColors[btn] or COLOR_GRAY
+    local target = hovered[btn] and base:Lerp(COLOR_WHITE, 0.12) or base
+    TweenService:Create(btn, TweenInfo.new(0.12), { BackgroundColor3 = target }):Play()
+end
+
+local function setButtonColor(btn, color)
+    baseColors[btn] = color
+    refreshButtonColor(btn)
+end
+
+local function createButton(text, col, row, parent, full)
+    local btn = Instance.new("TextButton")
+    btn.Size = UDim2.new(0, full and (FRAME_W - PAD * 2) or BTN_W, 0, BTN_H)
+    btn.Position = UDim2.new(0, PAD + col * (BTN_W + BTN_GAP), 0, GRID_Y + row * (BTN_H + BTN_GAP))
+    btn.BackgroundColor3 = COLOR_GRAY
+    btn.TextColor3 = COLOR_WHITE
+    btn.Text = text
+    btn.Font = Enum.Font.GothamBold
+    btn.TextScaled = true
+    btn.AutoButtonColor = false
+    btn.Parent = parent
+    addCorner(btn, 7)
+    addStroke(btn, Color3.fromRGB(0, 0, 0), 0.6)
+
+    local textSize = Instance.new("UITextSizeConstraint")
+    textSize.MaxTextSize = 11
+    textSize.MinTextSize = 7
+    textSize.Parent = btn
+
+    baseColors[btn] = COLOR_GRAY
+    btn.MouseEnter:Connect(function()
+        hovered[btn] = true
+        refreshButtonColor(btn)
+    end)
+    btn.MouseLeave:Connect(function()
+        hovered[btn] = false
+        refreshButtonColor(btn)
+    end)
+    return btn
+end
+
+local btnFarm        = createButton("AUTO FARM", 0, 0, content)
+local btnBugrun      = createButton("BUGRUN", 1, 0, content)
+local btnVicious     = createButton("VICIOUS", 0, 1, content)
+local btnWealth      = createButton("WEALTH", 1, 1, content)
+local btnGingerbread = createButton("GINGERBREAD", 0, 2, content)
+local btnAntPass     = createButton("ANT PASS", 1, 2, content)
+local btnStockings   = createButton("STOCKINGS", 0, 3, content)
+local btnHoney       = createButton("HONEY WREATH", 1, 3, content)
+local btnBreak       = createButton("BREAK", 0, 4, content, true)
+setButtonColor(btnBreak, COLOR_RED)
+
+-- arrastar a janela
 local dragging, dragInput, dragStart, startPos = false, nil, nil, nil
 frame.InputBegan:Connect(function(input)
     if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
@@ -388,223 +514,15 @@ UserInputService.InputChanged:Connect(function(input)
     end
 end)
 
-local content = Instance.new("Frame")
-content.Size = UDim2.new(1, -24, 1, -56)
-content.Position = UDim2.new(0, 12, 0, 48)
-content.BackgroundTransparency = 1
-content.Parent = frame
-
--- Sem UIListLayout: posicionamento manual (coluna esquerda + grade de botões)
-
-
--- ====== BUTTONS ======
-local baseColors = setmetatable({}, { __mode = "k" })
-local hovered = {}
-
-local function refreshButtonColor(btn)
-    local base = baseColors[btn] or COLOR_GRAY
-    local target = hovered[btn] and base:Lerp(COLOR_WHITE, 0.16) or base
-    TweenService:Create(btn, TweenInfo.new(0.12), { BackgroundColor3 = target }):Play()
-end
-
-local function setButtonColor(btn, color)
-    baseColors[btn] = color
-    refreshButtonColor(btn)
-end
-
--- Posição na grade 3 colunas a partir do LayoutOrder (2..10 -> índice 1..9)
-local function gridPosition(layoutOrder)
-    local idx = layoutOrder - 1
-    local col = (idx - 1) % BTN_COLS
-    local row = math.floor((idx - 1) / BTN_COLS)
-    return UDim2.new(0, col * (BTN_W + BTN_GAP), 0, GRID_Y + row * (BTN_H + BTN_GAP))
-end
-
-local function createButton(text, color, layoutOrder, parent, height)
-    height = height or BTN_H
-    local btn = Instance.new("TextButton")
-    btn.Size = UDim2.new(0, BTN_W, 0, height)
-    btn.Position = gridPosition(layoutOrder)
-    btn.BackgroundColor3 = color
-    btn.TextColor3 = COLOR_WHITE
-    btn.Text = text
-    btn.Font = Enum.Font.GothamBold
-    btn.TextScaled = true
-    btn.AutoButtonColor = false
-    btn.LayoutOrder = layoutOrder
-    btn.Parent = parent
-    baseColors[btn] = color
-
-    local textSize = Instance.new("UITextSizeConstraint")
-    textSize.MaxTextSize = 12
-    textSize.MinTextSize = 7
-    textSize.Parent = btn
-
-    local corner = Instance.new("UICorner")
-    corner.CornerRadius = UDim.new(0, 8)
-    corner.Parent = btn
-
-    local stroke = Instance.new("UIStroke")
-    stroke.Color = Color3.fromRGB(0, 0, 0)
-    stroke.Thickness = 1
-    stroke.Transparency = 0.5
-    stroke.Parent = btn
-
-    -- brilho sutil no topo do botão
-    local shine = Instance.new("UIGradient")
-    shine.Rotation = 90
-    shine.Color = ColorSequence.new(Color3.fromRGB(255, 255, 255), Color3.fromRGB(190, 190, 190))
-    shine.Parent = btn
-
-    btn.MouseEnter:Connect(function()
-        hovered[btn] = true
-        refreshButtonColor(btn)
-    end)
-    btn.MouseLeave:Connect(function()
-        hovered[btn] = false
-        refreshButtonColor(btn)
-    end)
-    btn.MouseButton1Down:Connect(function()
-        TweenService:Create(btn, TweenInfo.new(0.06), {
-            Size = UDim2.new(0, BTN_W - 6, 0, height - 2)
-        }):Play()
-    end)
-    btn.MouseButton1Up:Connect(function()
-        TweenService:Create(btn, TweenInfo.new(0.08), {
-            Size = UDim2.new(0, BTN_W, 0, height)
-        }):Play()
-    end)
-
-    return btn
-end
-
--- Botões principais
-local btnFarm         = createButton("AUTO FARM: OFF", COLOR_RED, 2, content)
-local btnWealth       = createButton("WEALTH CLOCK: ON", COLOR_GREEN, 3, content)
-local btnGingerbread  = createButton("GINGERBREAD: ON", COLOR_GREEN, 4, content)
-local btnAntPass      = createButton("ANT PASS: ON", COLOR_GREEN, 5, content)
-local btnBugrun       = createButton("BUGRUN: ON", COLOR_BLUE, 6, content)
-local btnVicious      = createButton("VICIOUS BEE: OFF", COLOR_GRAY, 7, content)
-
--- Botões de auto token (dois separados)
-local btnAutoToken        = createButton("AUTO TOKEN: OFF", COLOR_GRAY, 8, content)
-local btnAutoTokenSpecial = createButton("AUTO TOKEN SPECIAL: OFF", COLOR_GRAY, 9, content)
-
-local btnBreak = createButton("BREAK", COLOR_GRAY, 10, content)
-
--- ====== STATUS ======
-local statusBox = Instance.new("Frame")
-statusBox.Position = UDim2.new(0, 0, 0, 0)
-statusBox.Size = UDim2.new(0, LEFT_W, 0, 78)
-statusBox.BackgroundColor3 = COLOR_PANEL
-statusBox.BorderSizePixel = 0
-statusBox.LayoutOrder = 11
-statusBox.Parent = content
-local statusBoxCorner = Instance.new("UICorner")
-statusBoxCorner.CornerRadius = UDim.new(0, 10)
-statusBoxCorner.Parent = statusBox
-local statusBoxStroke = Instance.new("UIStroke")
-statusBoxStroke.Color = COLOR_BORDER
-statusBoxStroke.Thickness = 1
-statusBoxStroke.Transparency = 0.5
-statusBoxStroke.Parent = statusBox
-
-local statusBar = Instance.new("Frame")
-statusBar.Size = UDim2.new(0, 3, 1, -16)
-statusBar.Position = UDim2.new(0, 8, 0, 8)
-statusBar.BackgroundColor3 = COLOR_YELLOW
-statusBar.BorderSizePixel = 0
-statusBar.Parent = statusBox
-local statusBarCorner = Instance.new("UICorner")
-statusBarCorner.CornerRadius = UDim.new(1, 0)
-statusBarCorner.Parent = statusBar
-
-local statusLabel = Instance.new("TextLabel")
-statusLabel.Size = UDim2.new(1, -28, 1, -12)
-statusLabel.Position = UDim2.new(0, 18, 0, 6)
-statusLabel.BackgroundTransparency = 1
-statusLabel.Text = "Status: ready"
-statusLabel.TextColor3 = COLOR_TEXT
-statusLabel.Font = Enum.Font.GothamMedium
-statusLabel.TextSize = 11
-statusLabel.TextWrapped = true
-statusLabel.TextXAlignment = Enum.TextXAlignment.Left
-statusLabel.TextYAlignment = Enum.TextYAlignment.Top
-statusLabel.Parent = statusBox
-
--- ====== HONEY ======
-local honeyFrame = Instance.new("Frame")
-honeyFrame.Position = UDim2.new(0, LEFT_W + COL_GAP, 0, 0)
-honeyFrame.Size = UDim2.new(0, FRAME_W - 24 - LEFT_W - COL_GAP, 0, 120)
-honeyFrame.BackgroundColor3 = COLOR_PANEL
-honeyFrame.BorderSizePixel = 0
-honeyFrame.LayoutOrder = 12
-honeyFrame.Parent = content
-local honeyFrameCorner = Instance.new("UICorner")
-honeyFrameCorner.CornerRadius = UDim.new(0, 10)
-honeyFrameCorner.Parent = honeyFrame
-local honeyFrameStroke = Instance.new("UIStroke")
-honeyFrameStroke.Color = COLOR_BORDER
-honeyFrameStroke.Thickness = 1
-honeyFrameStroke.Transparency = 0.5
-honeyFrameStroke.Parent = honeyFrame
-
-local honeyGlow = Instance.new("Frame")
-honeyGlow.Size = UDim2.new(0, 3, 1, -16)
-honeyGlow.Position = UDim2.new(0, 8, 0, 8)
-honeyGlow.BackgroundColor3 = COLOR_YELLOW
-honeyGlow.BorderSizePixel = 0
-honeyGlow.Parent = honeyFrame
-local honeyGlowCorner = Instance.new("UICorner")
-honeyGlowCorner.CornerRadius = UDim.new(1, 0)
-honeyGlowCorner.Parent = honeyGlow
-
-local honeyTitle = Instance.new("TextLabel")
-honeyTitle.Size = UDim2.new(1, -28, 0, 16)
-honeyTitle.Position = UDim2.new(0, 18, 0, 6)
-honeyTitle.BackgroundTransparency = 1
-honeyTitle.Text = "HONEY GAINED"
-honeyTitle.TextColor3 = COLOR_YELLOW
-honeyTitle.Font = Enum.Font.GothamBold
-honeyTitle.TextSize = 10
-honeyTitle.TextXAlignment = Enum.TextXAlignment.Left
-honeyTitle.Parent = honeyFrame
-
-local honeyRateLabel = Instance.new("TextLabel")
-honeyRateLabel.Size = UDim2.new(1, -28, 0, 34)
-honeyRateLabel.Position = UDim2.new(0, 18, 0, 26)
-honeyRateLabel.BackgroundTransparency = 1
-honeyRateLabel.Text = "-- /h"
-honeyRateLabel.TextColor3 = COLOR_TEXT
-honeyRateLabel.Font = Enum.Font.GothamBold
-honeyRateLabel.TextSize = 24
-honeyRateLabel.TextXAlignment = Enum.TextXAlignment.Left
-honeyRateLabel.Parent = honeyFrame
-
-local honeyTimeLabel = Instance.new("TextLabel")
-honeyTimeLabel.Size = UDim2.new(1, -28, 0, 16)
-honeyTimeLabel.Position = UDim2.new(0, 18, 0, 70)
-honeyTimeLabel.BackgroundTransparency = 1
-honeyTimeLabel.Text = "Gained: 0 | Window: 00:00:00"
-honeyTimeLabel.TextColor3 = COLOR_TEXT_DIM
-honeyTimeLabel.Font = Enum.Font.GothamMedium
-honeyTimeLabel.TextSize = 10
-honeyTimeLabel.TextXAlignment = Enum.TextXAlignment.Left
-honeyTimeLabel.Parent = honeyFrame
-
--- ====== MINIMIZE ======
+-- minimizar
 local minimized = false
 minimizeBtn.MouseButton1Click:Connect(function()
     minimized = not minimized
-    if minimized then
-        content.Visible = false
-        minimizeBtn.Text = "+"
-        TweenService:Create(frame, TweenInfo.new(0.18), { Size = UDim2.new(0, FRAME_W, 0, TITLE_H) }):Play()
-    else
-        content.Visible = true
-        minimizeBtn.Text = "–"
-        TweenService:Create(frame, TweenInfo.new(0.18), { Size = UDim2.new(0, FRAME_W, 0, FRAME_H) }):Play()
-    end
+    content.Visible = not minimized
+    minimizeBtn.Text = minimized and "+" or "–"
+    TweenService:Create(frame, TweenInfo.new(0.18), {
+        Size = UDim2.new(0, FRAME_W, 0, minimized and TITLE_H or FRAME_H)
+    }):Play()
 end)
 minimizeBtn.MouseEnter:Connect(function()
     TweenService:Create(minimizeBtn, TweenInfo.new(0.1), { BackgroundColor3 = COLOR_BORDER }):Play()
@@ -619,29 +537,33 @@ local function setStatus(txt)
 end
 
 local function refreshButtons()
-    btnFarm.Text = autoFarmOn and "AUTO FARM: ON" or "AUTO FARM: OFF"
+    local function label(name, on)
+        return name .. "  ·  " .. (on and "ON" or "OFF")
+    end
+
+    btnFarm.Text = label("AUTO FARM", autoFarmOn)
     setButtonColor(btnFarm, autoFarmOn and COLOR_GREEN or COLOR_RED)
 
-    btnWealth.Text = wealthClockOn and "WEALTH CLOCK: ON" or "WEALTH CLOCK: OFF"
-    setButtonColor(btnWealth, wealthClockOn and COLOR_GREEN or COLOR_RED)
-
-    btnGingerbread.Text = gingerbreadOn and "GINGERBREAD: ON" or "GINGERBREAD: OFF"
-    setButtonColor(btnGingerbread, gingerbreadOn and COLOR_GREEN or COLOR_RED)
-
-    btnAntPass.Text = antPassOn and "ANT PASS: ON" or "ANT PASS: OFF"
-    setButtonColor(btnAntPass, antPassOn and COLOR_GREEN or COLOR_RED)
-
-    btnBugrun.Text = bugrunOn and "BUGRUN: ON" or "BUGRUN: OFF"
+    btnBugrun.Text = label("BUGRUN", bugrunOn)
     setButtonColor(btnBugrun, bugrunOn and COLOR_BLUE or COLOR_GRAY)
 
-    btnVicious.Text = viciousOn and "VICIOUS BEE: ON" or "VICIOUS BEE: OFF"
+    btnVicious.Text = label("VICIOUS", viciousOn)
     setButtonColor(btnVicious, viciousOn and COLOR_PURPLE or COLOR_GRAY)
 
-    btnAutoToken.Text = autoTokenOn and "AUTO TOKEN: ON" or "AUTO TOKEN: OFF"
-    setButtonColor(btnAutoToken, autoTokenOn and COLOR_CYAN or COLOR_GRAY)
+    btnWealth.Text = label("WEALTH", wealthClockOn)
+    setButtonColor(btnWealth, wealthClockOn and COLOR_ORANGE or COLOR_GRAY)
 
-    btnAutoTokenSpecial.Text = autoTokenSpecialOn and "AUTO TOKEN SPECIAL: ON" or "AUTO TOKEN SPECIAL: OFF"
-    setButtonColor(btnAutoTokenSpecial, autoTokenSpecialOn and COLOR_SPECIAL or COLOR_GRAY)
+    btnGingerbread.Text = label("GINGERBREAD", gingerbreadOn)
+    setButtonColor(btnGingerbread, gingerbreadOn and COLOR_PINK or COLOR_GRAY)
+
+    btnAntPass.Text = label("ANT PASS", antPassOn)
+    setButtonColor(btnAntPass, antPassOn and COLOR_GREEN or COLOR_GRAY)
+
+    btnStockings.Text = label("STOCKINGS", X.enabled.stockings)
+    setButtonColor(btnStockings, X.enabled.stockings and COLOR_PINK or COLOR_GRAY)
+
+    btnHoney.Text = label("HONEY WREATH", X.enabled.honeyWreath)
+    setButtonColor(btnHoney, X.enabled.honeyWreath and COLOR_PINK or COLOR_GRAY)
 end
 
 local function getHRP()
@@ -747,8 +669,8 @@ local function teleportTo(part, cf)
     return true
 end
 
--- ====== TWEEN (movimento gradual a 150 studs/s; se demorar mais de 30s, teleporta instantâneo) ======
-local TWEEN_SPEED = 150       -- studs por segundo
+-- ====== TWEEN (movimento gradual a 100 studs/s; se demorar mais de 30s, teleporta instantâneo) ======
+local TWEEN_SPEED = 100       -- studs por segundo
 local TWEEN_MAX_TIME = 30     -- acima disso o deslocamento vira teleporte instantâneo
 
 local function tweenTo(part, cf)
@@ -821,8 +743,8 @@ local function pauseIfDead(isBattle)
 end
 
 -- ====== VICIOUS BEE ======
-local VICIOUS_TELE_INTERVAL = 1
-local VICIOUS_BATTLE_RADIUS = 25
+local VICIOUS_TELE_INTERVAL = 0
+local VICIOUS_BATTLE_RADIUS = 80
 local VICIOUS_DISK_MARGIN = 2
 
 local function particlesFolder()
@@ -855,26 +777,42 @@ local function positionOf(obj)
     return part and part.Position
 end
 
--- ====== WARNING DISK HISTORY (3s) ======
-local warningDiskHistory = {}
+-- ====== WARNING DISK MEMORY (2.5s) ======
+-- a área de um disco fica bloqueada enquanto ele existir e por 2.5s depois que sumir
+local warningDiskHistory = {}   -- chave da posição -> { pos, radius, t = última vez visto }
 
 local function recordWarningDisks(disks)
     local now = os.clock()
     for _, d in ipairs(disks) do
-        table.insert(warningDiskHistory, { pos = d.pos, radius = d.radius, t = now })
+        local key = string.format("%d,%d", math.floor(d.pos.X), math.floor(d.pos.Z))
+        warningDiskHistory[key] = { pos = d.pos, radius = d.radius, t = now }
     end
-    while #warningDiskHistory > 0 and (now - warningDiskHistory[1].t) > WARNING_DISK_MEMORY do
-        table.remove(warningDiskHistory, 1)
+    for key, e in pairs(warningDiskHistory) do
+        if now - e.t > WARNING_DISK_MEMORY then
+            warningDiskHistory[key] = nil
+        end
     end
+end
+
+-- discos que bloqueiam agora (existem ou sumiram há menos de WARNING_DISK_MEMORY)
+local function activeBlockDisks()
+    local now = os.clock()
+    local list = {}
+    for _, e in pairs(warningDiskHistory) do
+        if now - e.t <= WARNING_DISK_MEMORY then
+            table.insert(list, { pos = e.pos, radius = e.radius })
+        end
+    end
+    return list
 end
 
 local function pointInRecentWarningDisk(x, z, extraMargin)
     extraMargin = extraMargin or 0
     local now = os.clock()
-    for _, d in ipairs(warningDiskHistory) do
-        if (now - d.t) <= WARNING_DISK_MEMORY then
-            local dx, dz = x - d.pos.X, z - d.pos.Z
-            if math.sqrt(dx * dx + dz * dz) <= (d.radius + extraMargin) then
+    for _, e in pairs(warningDiskHistory) do
+        if now - e.t <= WARNING_DISK_MEMORY then
+            local dx, dz = x - e.pos.X, z - e.pos.Z
+            if math.sqrt(dx * dx + dz * dz) <= (e.radius + extraMargin) then
                 return true
             end
         end
@@ -906,28 +844,121 @@ local function warningDisks()
     return list
 end
 
-local function safePointNear(center)
-    local disks = warningDisks()
-    for _ = 1, 30 do
-        local x = center.X + (math.random() * 2 - 1) * VICIOUS_BATTLE_RADIUS
-        local z = center.Z + (math.random() * 2 - 1) * VICIOUS_BATTLE_RADIUS
-        local safe = true
-        for _, d in ipairs(disks) do
-            local dx, dz = x - d.pos.X, z - d.pos.Z
-            if math.sqrt(dx * dx + dz * dz) <= d.radius then
-                safe = false
-                break
-            end
+-- ponto aleatório dentro de um círculo de raio `radius` em volta de `center`
+local function randomPointInCircle(center, radius)
+    local a = math.random() * math.pi * 2
+    local r = radius * math.sqrt(math.random())
+    return Vector3.new(center.X + math.cos(a) * r, center.Y, center.Z + math.sin(a) * r)
+end
+
+local function pointInDisks(p, disks)
+    for _, d in ipairs(disks) do
+        local dx, dz = p.X - d.pos.X, p.Z - d.pos.Z
+        if math.sqrt(dx * dx + dz * dz) <= d.radius then
+            return true
         end
-        if safe and pointInRecentWarningDisk(x, z, 0) then
-            safe = false
+    end
+    return false
+end
+
+-- ponto aleatório no círculo da bee que não está dentro de nenhum disco
+local function pickFreePoint(center, disks)
+    for _ = 1, 20 do
+        local p = randomPointInCircle(center, VICIOUS_BATTLE_RADIUS)
+        if not pointInDisks(p, disks) then
+            return p
         end
-        if safe then return Vector3.new(x, center.Y, z) end
     end
     return nil
 end
 
-local function viciousBattle()
+local function decalAssetId(part)
+    local front = part:FindFirstChild("FrontDecal", true) or part:FindFirstChild("BackDecal", true)
+    if not front then return nil end
+    local ok, tex = pcall(function() return front.Texture end)
+    if not ok or not tex then return nil end
+    return tonumber(tex:match("rbxassetid://(%d+)") or tex:match("(%d+)"))
+end
+
+-- distância no plano XZ de p até o segmento a-b
+local function segDistXZ(a, b, p)
+    local dx, dz = b.X - a.X, b.Z - a.Z
+    local len2 = dx * dx + dz * dz
+    local t = 0
+    if len2 > 0 then
+        t = math.clamp(((p.X - a.X) * dx + (p.Z - a.Z) * dz) / len2, 0, 1)
+    end
+    local ex, ez = p.X - (a.X + dx * t), p.Z - (a.Z + dz * t)
+    return math.sqrt(ex * ex + ez * ez)
+end
+
+-- primeiro warning disk que o trecho a-b atravessa (ignora o disk onde o personagem já está)
+local function disksBlockingSegment(a, b, disks)
+    for _, d in ipairs(disks) do
+        local ax, az = a.X - d.pos.X, a.Z - d.pos.Z
+        local insideNow = ax * ax + az * az <= d.radius * d.radius
+        if not insideNow and segDistXZ(a, b, d.pos) <= d.radius then
+            return d
+        end
+    end
+    return nil
+end
+
+-- ponto de desvio contornando o disk bloqueante, pelo lado que dá o caminho mais curto livre
+local function detourAround(from, to, d, disks)
+    local dir = Vector3.new(to.X - from.X, 0, to.Z - from.Z)
+    if dir.Magnitude < 0.01 then return nil end
+    local u = dir.Unit
+    local perp = Vector3.new(-u.Z, 0, u.X)
+    local r = d.radius + 4
+    local best, bestLen = nil, math.huge
+    for _, side in ipairs({ 1, -1 }) do
+        local c = Vector3.new(d.pos.X, to.Y, d.pos.Z) + perp * (r * side)
+        if not disksBlockingSegment(from, c, disks) and not disksBlockingSegment(c, to, disks) then
+            local len = (c - from).Magnitude + (to - c).Magnitude
+            if len < bestLen then best, bestLen = c, len end
+        end
+    end
+    return best
+end
+
+-- token Impale ou Rage mais próximo dentro da área 150x150 em volta do personagem
+local function viciousToken(center)
+    local folder = Workspace:FindFirstChild("Collectibles")
+    if not folder then return nil end
+    local best, bestD = nil, math.huge
+    for _, obj in ipairs(folder:GetChildren()) do
+        if obj:IsA("BasePart")
+            and math.abs(obj.Position.X - center.X) <= X.visionHalf
+            and math.abs(obj.Position.Z - center.Z) <= X.visionHalf then
+            local id = decalAssetId(obj)
+            if id == X.impaleId or id == X.rageId then
+                local d = (obj.Position - center).Magnitude
+                if d < bestD then best, bestD = obj, d end
+            end
+        end
+    end
+    return best
+end
+
+-- altura da vicious: 8 studs acima do chão (altura do WaitingThorn)
+
+-- ponto aleatório no quadrado 50x50 em volta da bee, fora dos discos
+local function safePointNear(center, groundY)
+    local disks = warningDisks()
+    for _ = 1, 30 do
+        local x = center.X + (math.random() * 2 - 1) * X.teleHalf
+        local z = center.Z + (math.random() * 2 - 1) * X.teleHalf
+        local safe = not pointInDisks(Vector3.new(x, 0, z), disks)
+        if safe and pointInRecentWarningDisk(x, z, 0) then
+            safe = false
+        end
+        if safe then return Vector3.new(x, (groundY or center.Y) + X.heightAbove, z) end
+    end
+    return nil
+end
+
+local function viciousBattle(groundY)
     viciousInProgress = true
     clearWalkGoal() -- a luta teleporta: a meta de caminhada anterior não vale mais
     local clickBefore = clickOn
@@ -947,13 +978,32 @@ local function viciousBattle()
 
         if os.clock() - lastTele >= VICIOUS_TELE_INTERVAL then
             lastTele = os.clock()
-            local thorn = thorns[math.random(#thorns)]
-            local center = positionOf(thorn)
-            local point = center and safePointNear(center)
             local hrp = getHRP()
-            if point and hrp then
-                tweenTo(hrp, CFrame.new(point))
-                hrp.AssemblyLinearVelocity = Vector3.zero
+            local point = nil
+
+            -- token Impale/Rage na área: se não tiver disk em cima dele, teleporta pro token
+            local tok = hrp and viciousToken(hrp.Position)
+            if tok then
+                local tp = tok.Position
+                local cand = Vector3.new(tp.X, (groundY or tp.Y) + X.heightAbove, tp.Z)
+                warningDisks() -- atualiza a memória dos discos
+                if not pointInDisks(cand, activeBlockDisks()) then
+                    point = cand
+                end
+            end
+
+            -- sem token liberado: teleporte aleatório normal dentro de 50x50 da bee
+            if not point then
+                local thorn = thorns[math.random(#thorns)]
+                local center = positionOf(thorn)
+                point = center and safePointNear(center, groundY)
+            end
+
+            local h = getHRP()
+            if point and h and not scriptDestroyed then
+                task.wait(1.5)
+                tweenTo(h, CFrame.new(point))
+                h.AssemblyLinearVelocity = Vector3.zero
             end
         end
 
@@ -988,6 +1038,7 @@ task.spawn(function()
                     hrp.AssemblyLinearVelocity = Vector3.zero
                 end
 
+                local groundY = pos and pos.Y or (hrp and hrp.Position.Y)
                 local appeared = false
                 while viciousOn and autoFarmOn and not scriptDestroyed do
                     if #viciousThorns() > 0 then
@@ -998,7 +1049,7 @@ task.spawn(function()
                 end
 
                 if appeared then
-                    viciousBattle()
+                    viciousBattle(groundY)
                 else
                     viciousInProgress = false
                     setStatus("Vicious Bee: Thorn did not appear, back to normal.")
@@ -1196,7 +1247,7 @@ task.spawn(function()
                 task.wait(0.05)
                 VirtualInputManager:SendMouseButtonEvent(0, 0, 0, false, game, 0)
             end)
-            task.wait(0.05)
+            task.wait(0.4 + math.random() * 0.2) -- delay aleatório entre cliques (0.4 a 0.6s)
         else
             task.wait(0.1)
         end
@@ -1469,196 +1520,6 @@ local function stepMovement(center, half, doPerimeter, halfZ)
     end
 end
 
--- ====== AUTO TOKEN (NORMAL + ESPECIAL) ======
-local AUTO_TOKEN_HALF = 75
-local AUTO_TOKEN_MAX_QUEUE = 20
-
--- Estado separado para cada modo
-local autoTokenState = {
-    normal = {
-        queue = {},
-        visited = {},
-        target = nil,
-        stayUntil = 0,
-        stayTarget = nil,
-    },
-    special = {
-        queue = {},
-        visited = {},
-        target = nil,
-        stayUntil = 0,
-        stayTarget = nil,
-    },
-}
-
-local function autoTokenInQueue(state, part)
-    for _, p in ipairs(state.queue) do
-        if p == part then return true end
-    end
-    return false
-end
-
--- allowed: "normal" (todos, prioridade link > especial > normal) ou "special" (só link + especial)
-local function queueAutoToken(state, part, mode)
-    if scriptDestroyed then return end
-    if viciousInProgress then return end -- durante a vicious não entra token na fila
-    if not isValidPart(part) then return end
-    local hrpRef = getHRP()
-    if not hrpRef then return end
-    if not inArea(part, hrpRef.Position, AUTO_TOKEN_HALF) then return end
-    if not tokenInReach(part, hrpRef.Position.Y) then return end
-    if state.visited[part] or autoTokenInQueue(state, part) then return end
-    if #state.queue >= AUTO_TOKEN_MAX_QUEUE then return end
-
-    local prio = tokenPriority(part)
-
-    if mode == "special" then
-        -- só coleta link (prio 1) e especial (prio 2)
-        if prio == 3 then return end
-    end
-
-    if prio == 1 then
-        table.insert(state.queue, 1, part)
-    elseif prio == 2 then
-        local insertAt = 1
-        for i, p in ipairs(state.queue) do
-            if tokenPriority(p) == 1 then
-                insertAt = i + 1
-            else
-                break
-            end
-        end
-        table.insert(state.queue, insertAt, part)
-    else
-        table.insert(state.queue, part)
-    end
-end
-
-local function queueExistingAutoToken(state, mode)
-    if not collectibles then return end
-    for _, obj in ipairs(collectibles:GetChildren()) do
-        if obj:IsA("BasePart") then
-            queueAutoToken(state, obj, mode)
-        end
-    end
-end
-
-if collectibles then
-    collectibles.DescendantAdded:Connect(function(obj)
-        if scriptDestroyed then return end
-        if obj:IsA("BasePart") then
-            task.delay(0.02, function()
-                if autoTokenOn then
-                    queueAutoToken(autoTokenState.normal, obj, "normal")
-                end
-                if autoTokenSpecialOn then
-                    queueAutoToken(autoTokenState.special, obj, "special")
-                end
-            end)
-        end
-    end)
-end
-
-local function nextAutoToken(state)
-    while #state.queue > 0 do
-        local part = table.remove(state.queue, 1)
-        if isValidPart(part) and not state.visited[part] then
-            return part
-        end
-    end
-    return nil
-end
-
-local function autoTokenStep(state, mode)
-    if scriptDestroyed then return end
-    if mode == "normal" and not autoTokenOn then return end
-    if mode == "special" and not autoTokenSpecialOn then return end
-    if not isAlive() then return end
-
-    if state.stayTarget then
-        if os.clock() < state.stayUntil then
-            return
-        end
-        state.visited[state.stayTarget] = true
-        state.stayTarget = nil
-        state.target = nil
-        return
-    end
-
-    if not state.target or not isValidPart(state.target) or state.visited[state.target] then
-        state.target = nextAutoToken(state)
-        if not state.target then
-            state.visited = {}
-            return
-        end
-    end
-
-    local status = walkStep(state.target.Position)
-    if status == "arrived" then
-        state.stayTarget = state.target
-        state.stayUntil = os.clock() + TOKEN_STAY_TIME
-    elseif status == "timeout" then
-        state.visited[state.target] = true
-        state.target = nil
-    end
-end
-
-task.spawn(function()
-    local wasOnNormal = false
-    local wasOnSpecial = false
-    while not scriptDestroyed do
-        -- vicious: esvazia a fila do auto token e pausa; ao acabar, os tokens da área são reenfileirados
-        if viciousInProgress then
-            for _, st in pairs(autoTokenState) do
-                st.queue = {}
-                st.target = nil
-                st.stayTarget = nil
-            end
-            wasOnNormal = false
-            wasOnSpecial = false
-        end
-
-        if autoTokenOn then
-            if not wasOnNormal and not viciousInProgress then
-                wasOnNormal = true
-                queueExistingAutoToken(autoTokenState.normal, "normal")
-            end
-            if not autoFarmOn and not viciousInProgress then
-                autoTokenStep(autoTokenState.normal, "normal")
-            end
-        else
-            if wasOnNormal then
-                autoTokenState.normal.queue = {}
-                autoTokenState.normal.visited = {}
-                autoTokenState.normal.target = nil
-                autoTokenState.normal.stayTarget = nil
-            end
-            wasOnNormal = false
-        end
-
-        if autoTokenSpecialOn then
-            if not wasOnSpecial and not viciousInProgress then
-                wasOnSpecial = true
-                queueExistingAutoToken(autoTokenState.special, "special")
-            end
-            -- um único Humanoid: se as duas estiverem ligadas, o normal tem prioridade
-            if not autoFarmOn and not autoTokenOn and not viciousInProgress then
-                autoTokenStep(autoTokenState.special, "special")
-            end
-        else
-            if wasOnSpecial then
-                autoTokenState.special.queue = {}
-                autoTokenState.special.visited = {}
-                autoTokenState.special.target = nil
-                autoTokenState.special.stayTarget = nil
-            end
-            wasOnSpecial = false
-        end
-
-        task.wait(0.03)
-    end
-end)
-
 -- ====== MONSTER ESCAPE ======
 local function mapMonstersInRadius(center, radius)
     local monsters = Workspace:FindFirstChild("Monsters")
@@ -1689,26 +1550,27 @@ local function mapMonstersInRadius(center, radius)
     return list
 end
 
-local function randomSafePoint(center, monsters)
+-- farm: ponto dentro do retângulo do CENTRO FIELD, o mais longe possível dos monstros (ideal: >= keepDist)
+local function farmSafePoint(monsters)
+    local best, bestScore = nil, -1
     for _ = 1, 60 do
-        local x = center.X + (math.random() * 2 - 1) * ESCAPE_HALF
-        local z = center.Z + (math.random() * 2 - 1) * ESCAPE_HALF
-        local safe = true
+        local x = FIELD_CENTER.X + (math.random() * 2 - 1) * HALF_X
+        local z = FIELD_CENTER.Z + (math.random() * 2 - 1) * HALF_Z
+        local score = math.huge
         for _, p in ipairs(monsters) do
             local dx, dz = x - p.X, z - p.Z
-            if math.sqrt(dx * dx + dz * dz) < ESCAPE_SAFE_RADIUS then
-                safe = false
-                break
-            end
+            score = math.min(score, math.sqrt(dx * dx + dz * dz))
         end
-        if safe and pointInRecentWarningDisk(x, z, 0) then
-            safe = false
+        if pointInRecentWarningDisk(x, z, 0) then score = -1 end
+        local point = Vector3.new(x, FIELD_CENTER.Y, z)
+        if score >= X.keepDist then
+            return point
         end
-        if safe then
-            return Vector3.new(x, center.Y, z)
+        if score > bestScore then
+            best, bestScore = point, score
         end
     end
-    return nil
+    return best
 end
 
 local function runEscape(center, reason, timeLimit)
@@ -1737,7 +1599,8 @@ local function runEscape(center, reason, timeLimit)
                 end
             else
                 noMonsterSince = nil
-                local point = randomSafePoint(center, monsters)
+                -- só a farm foge por teleporte; na bugrun o personagem fica parado até o monstro morrer
+                local point = reason == "farm" and farmSafePoint(monsters) or nil
                 if point then
                     local hrp = getHRP()
                     if hrp then
@@ -1768,6 +1631,26 @@ local function resetCharacter()
     local hum = char and char:FindFirstChildOfClass("Humanoid")
     if hum then hum.Health = 0 end
     pcall(function() if char then char:BreakJoints() end end)
+end
+
+-- ====== BUBBLES (Workspace.Particles.Bubbles, dentro do CENTRO FIELD) ======
+-- retorna a bubble mais próxima do personagem dentro da área do farm (ou nil)
+local function farmBubble()
+    local p = particlesFolder()
+    local folder = p and p:FindFirstChild("Bubbles")
+    local hrp = getHRP()
+    if not folder or not hrp then return nil end
+    local best, bestD = nil, math.huge
+    for _, obj in ipairs(folder:GetChildren()) do
+        local pos = positionOf(obj)
+        if pos
+            and math.abs(pos.X - FIELD_CENTER.X) <= HALF_X
+            and math.abs(pos.Z - FIELD_CENTER.Z) <= HALF_Z then
+            local d = distXZ(hrp.Position, pos)
+            if d < bestD then best, bestD = pos, d end
+        end
+    end
+    return best
 end
 
 -- ====== FARM AT THE CENTER ======
@@ -1834,8 +1717,10 @@ local function farmField()
 
         processRecheck()
 
+        -- bubble no centro field: para a coleta de token e vai atrás da mais próxima (sem prioridade)
+        local bubble = farmBubble()
         local skipMove = false
-        if updateTokenStay() then
+        if not bubble and updateTokenStay() then
             skipMove = true
         end
 
@@ -1858,8 +1743,15 @@ local function farmField()
                 currentTarget = nil
             end
 
-            selectNextTarget()
-            stepMovement(FIELD_CENTER, HALF_X, true, HALF_Z)
+            if bubble then
+                tokenStayTarget = nil
+                currentTarget = nil
+                setStatus("Bubble detected! Going to the nearest bubble...")
+                walkStep(bubble)
+            else
+                selectNextTarget()
+                stepMovement(FIELD_CENTER, HALF_X, true, HALF_Z)
+            end
         end
 
         setStatus(string.format("Target: %s | Queue: %d",
@@ -1931,6 +1823,98 @@ local function goToHive()
     end
 end
 
+-- ====== TOYS: chega 10 studs acima do Circle, espera cair 0.5s e aperta E ======
+local function useToy(pos)
+    moveTo(pos + Vector3.new(0, 10, 0))
+    task.wait(0.5)
+    pauseIfDead()
+    pressE()
+    task.wait(1)
+end
+
+-- ====== TOYS: posição pelo Circle (Workspace.Toys.<nome>.Platform.Circle) ======
+local function toyPosition(toy)
+    local toys = Workspace:FindFirstChild("Toys")
+    local obj = toys and toys:FindFirstChild(toy.name)
+    local plat = obj and obj:FindFirstChild("Platform")
+    local circle = plat and plat:FindFirstChild("Circle")
+    local pos = circle and circlePosition(circle)
+    return pos or toy.fallback
+end
+
+local function toyReady(key)
+    local toy = X.toys[key]
+    local last = X.cooldownState[key]
+    return last == nil or os.time() - last >= toy.cooldown
+end
+
+-- todos os tokens dentro do quadrado 15x15 em volta do item, ainda não tentados nesta rodada
+local function tokensInSquare(center, seen)
+    local list = {}
+    if not collectibles then return list end
+    for _, obj in ipairs(collectibles:GetChildren()) do
+        if obj:IsA("BasePart") and not seen[obj] and inArea(obj, center, X.burstHalf) then
+            table.insert(list, obj)
+        end
+    end
+    return list
+end
+
+-- coleta ativa: pelo menos burstMin s, para quando não houver mais tokens, no máximo burstMax s
+local function tokenBurst(center)
+    setStatus("Token burst: collecting normal tokens in 15x15...")
+    local seen = {}
+    local start = os.clock()
+    while autoFarmOn and not scriptDestroyed do
+        local elapsed = os.clock() - start
+        if elapsed >= X.burstMax then break end
+        local list = tokensInSquare(center, seen)
+        if #list == 0 and elapsed >= X.burstMin then break end
+
+        if pauseIfDead() then start = os.clock() end
+
+        local best, bestD = nil, math.huge
+        for _, p in ipairs(list) do
+            local d = (p.Position - center).Magnitude
+            if d < bestD then best, bestD = p, d end
+        end
+        if best then
+            local st = walkStep(best.Position)
+            if st == "arrived" or st == "timeout" then
+                seen[best] = true
+                clearWalkGoal()
+            end
+        end
+        task.wait(0.03)
+    end
+    clearWalkGoal()
+end
+
+local function doBurstToy(key)
+    local toy = X.toys[key]
+    if X.enabled[key] == false then return false end
+    if not toyReady(key) then
+        setStatus(toy.name .. " on cooldown, skipping.")
+        return false
+    end
+    local pos = toyPosition(toy)
+    if not pos then
+        setStatus(toy.name .. " circle not found, skipping.")
+        return false
+    end
+    setStatus("Going to the " .. toy.name .. "...")
+    useToy(pos)
+    X.cooldownState[key] = os.time()
+    if key == "stockings" or key == "honeyWreath" then
+        -- stockings e honey wreath: só coleta os tokens 10s depois de apertar E
+        setStatus(toy.name .. ": waiting 10s after E before collecting tokens...")
+        task.wait(X.burstDelay)
+    end
+    tokenBurst(pos)
+    setStatus(toy.name .. " collected, token burst done.")
+    return true
+end
+
 -- ====== WEALTH CLOCK ======
 local function canWealthClock()
     if not wealthClockOn then return false end
@@ -1944,11 +1928,7 @@ local function doWealthClock()
         return false
     end
     setStatus("Going to the Wealth Clock...")
-    moveTo(WEALTH_CLOCK_POS)
-    task.wait(1)
-    pauseIfDead()
-    pressE()
-    task.wait(1)
+    useToy(toyPosition(X.toys.wealth))
     lastWealthCollect = os.time()
     hasCollectedWealth = true
     setStatus("Wealth Clock collected.")
@@ -1968,11 +1948,7 @@ local function doGingerbread()
         return false
     end
     setStatus("Going to the Gingerbread...")
-    moveTo(GINGERBREAD_POS)
-    task.wait(1)
-    pauseIfDead()
-    pressE()
-    task.wait(1)
+    useToy(toyPosition(X.toys.gingerbread))
     lastGingerbreadCollect = os.time()
     hasCollectedGingerbread = true
     setStatus("Gingerbread collected.")
@@ -1991,11 +1967,7 @@ local function doAntPass()
         return false
     end
     setStatus("Going to the Ant Pass...")
-    moveTo(ANT_PASS_POS)
-    task.wait(1)
-    pauseIfDead()
-    pressE()
-    task.wait(1)
+    useToy(toyPosition(X.toys.antPass))
     lastAntPassCollect = os.time()
     hasCollectedAntPass = true
     setStatus("Ant Pass collected.")
@@ -2242,17 +2214,25 @@ local function mainCycle()
         goToHive()
         if scriptDestroyed or not autoFarmOn then break end
 
-        -- Wealth Clock
+        -- Wealth Clock (1h)
         if canWealthClock() then
             doWealthClock()
             if scriptDestroyed or not autoFarmOn then break end
         end
+
+        -- Stockings (1h)
+        doBurstToy("stockings")
+        if scriptDestroyed or not autoFarmOn then break end
 
         -- Gingerbread (2h)
         if canGingerbread() then
             doGingerbread()
             if scriptDestroyed or not autoFarmOn then break end
         end
+
+        -- Honey Wreath (30min)
+        doBurstToy("honeyWreath")
+        if scriptDestroyed or not autoFarmOn then break end
 
         -- Ant Pass (2h)
         if canAntPass() then
@@ -2329,27 +2309,15 @@ btnVicious.MouseButton1Click:Connect(function()
     refreshButtons()
 end)
 
-btnAutoToken.MouseButton1Click:Connect(function()
+btnStockings.MouseButton1Click:Connect(function()
     if scriptDestroyed then return end
-    autoTokenOn = not autoTokenOn
-    if not autoTokenOn then
-        autoTokenState.normal.visited = {}
-        autoTokenState.normal.target = nil
-        autoTokenState.normal.stayTarget = nil
-        autoTokenState.normal.queue = {}
-    end
+    X.enabled.stockings = not X.enabled.stockings
     refreshButtons()
 end)
 
-btnAutoTokenSpecial.MouseButton1Click:Connect(function()
+btnHoney.MouseButton1Click:Connect(function()
     if scriptDestroyed then return end
-    autoTokenSpecialOn = not autoTokenSpecialOn
-    if not autoTokenSpecialOn then
-        autoTokenState.special.visited = {}
-        autoTokenState.special.target = nil
-        autoTokenState.special.stayTarget = nil
-        autoTokenState.special.queue = {}
-    end
+    X.enabled.honeyWreath = not X.enabled.honeyWreath
     refreshButtons()
 end)
 
