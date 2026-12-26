@@ -747,6 +747,34 @@ local function teleportTo(part, cf)
     return true
 end
 
+-- ====== TWEEN (movimento gradual a 150 studs/s; se demorar mais de 30s, teleporta instantâneo) ======
+local TWEEN_SPEED = 150       -- studs por segundo
+local TWEEN_MAX_TIME = 30     -- acima disso o deslocamento vira teleporte instantâneo
+
+local function tweenTo(part, cf)
+    if scriptDestroyed or not part or not part.Parent then return false end
+    local dist = (cf.Position - part.Position).Magnitude
+    local duration = dist / TWEEN_SPEED
+    if duration > TWEEN_MAX_TIME then
+        return teleportTo(part, cf)
+    end
+    if duration < 0.01 then
+        part.CFrame = cf
+        return true
+    end
+    local tween = TweenService:Create(part, TweenInfo.new(duration, Enum.EasingStyle.Linear), { CFrame = cf })
+    tween:Play()
+    -- espera o tween terminar (mantém a sequência do script), cancela se morrer ou o script parar
+    while tween.PlaybackState == Enum.PlaybackState.Playing do
+        if scriptDestroyed or not part.Parent or not isAlive() then
+            tween:Cancel()
+            return false
+        end
+        task.wait()
+    end
+    return not scriptDestroyed and part.Parent ~= nil
+end
+
 task.spawn(function()
     while not scriptDestroyed do
         if isAlive() then
@@ -780,7 +808,7 @@ local function pauseIfDead(isBattle)
         task.wait(0.5)
         local hrp = getHRP()
         if hrp and lastCFrame then
-            teleportTo(hrp, lastCFrame)
+            tweenTo(hrp, lastCFrame)
         end
         task.wait(0.3)
         if isAlive() then break end
@@ -924,7 +952,7 @@ local function viciousBattle()
             local point = center and safePointNear(center)
             local hrp = getHRP()
             if point and hrp then
-                teleportTo(hrp, CFrame.new(point))
+                tweenTo(hrp, CFrame.new(point))
                 hrp.AssemblyLinearVelocity = Vector3.zero
             end
         end
@@ -956,7 +984,7 @@ task.spawn(function()
                 setStatus("Vicious Bee: WaitingThorn detected, going to it...")
                 local pos = positionOf(wts[1])
                 if pos and hrp then
-                    teleportTo(hrp, CFrame.new(pos))
+                    tweenTo(hrp, CFrame.new(pos))
                     hrp.AssemblyLinearVelocity = Vector3.zero
                 end
 
@@ -979,7 +1007,7 @@ task.spawn(function()
                 -- volta exatamente para o ponto de antes da vicious (por teleporte)
                 local hrpBack = getHRP()
                 if viciousReturnCFrame and hrpBack and not scriptDestroyed then
-                    teleportTo(hrpBack, viciousReturnCFrame)
+                    tweenTo(hrpBack, viciousReturnCFrame)
                     hrpBack.AssemblyLinearVelocity = Vector3.zero
                 end
                 viciousReturnCFrame = nil
@@ -1106,12 +1134,12 @@ local function moveTo(destination)
     if scriptDestroyed or not autoFarmOn then return false end
     local hrp = getHRP()
     if not hrp then return false end
-    teleportTo(hrp, CFrame.new(destination) * CFrame.Angles(0, accumulatedRotation, 0))
+    tweenTo(hrp, CFrame.new(destination) * CFrame.Angles(0, accumulatedRotation, 0))
     task.wait(0.2)
     if pauseIfDead() then
         local h = getHRP()
         if not h then return false end
-        teleportTo(h, CFrame.new(destination) * CFrame.Angles(0, accumulatedRotation, 0))
+        tweenTo(h, CFrame.new(destination) * CFrame.Angles(0, accumulatedRotation, 0))
         task.wait(0.2)
     end
     return true
@@ -1134,7 +1162,7 @@ local function placeDoubleSprinkler()
     local base = Vector3.new(hrp.Position.X, FIELD_CENTER.Y, hrp.Position.Z)
     local up = base + Vector3.new(0, SPRINKLER_RAISE, 0)
 
-    teleportTo(hrp, CFrame.new(up) * CFrame.Angles(0, accumulatedRotation, 0))
+    tweenTo(hrp, CFrame.new(up) * CFrame.Angles(0, accumulatedRotation, 0))
     hrp.AssemblyLinearVelocity = Vector3.zero
     task.wait(SPRINKLER_WAIT)
     setStatus("Placing sprinkler 1 (raised 5 studs)...")
@@ -1142,19 +1170,19 @@ local function placeDoubleSprinkler()
     task.wait(SPRINKLER_WAIT)
 
     local second = base + Vector3.new(SPRINKLER_SPACING, 0, 0)
-    teleportTo(hrp, CFrame.new(second) * CFrame.Angles(0, accumulatedRotation, 0))
+    tweenTo(hrp, CFrame.new(second) * CFrame.Angles(0, accumulatedRotation, 0))
     hrp.AssemblyLinearVelocity = Vector3.zero
     task.wait(SPRINKLER_WAIT)
 
     local secondUp = second + Vector3.new(0, SPRINKLER_RAISE, 0)
-    teleportTo(hrp, CFrame.new(secondUp) * CFrame.Angles(0, accumulatedRotation, 0))
+    tweenTo(hrp, CFrame.new(secondUp) * CFrame.Angles(0, accumulatedRotation, 0))
     hrp.AssemblyLinearVelocity = Vector3.zero
     task.wait(SPRINKLER_WAIT)
     setStatus("Placing sprinkler 2 (raised 5 studs)...")
     press1()
     task.wait(SPRINKLER_WAIT)
 
-    teleportTo(hrp, CFrame.new(second) * CFrame.Angles(0, accumulatedRotation, 0))
+    tweenTo(hrp, CFrame.new(second) * CFrame.Angles(0, accumulatedRotation, 0))
     hrp.AssemblyLinearVelocity = Vector3.zero
     task.wait(SPRINKLER_WAIT)
 end
@@ -1368,7 +1396,7 @@ local function startApproach(target, deadline)
     local away = Vector3.new(hrp.Position.X - tp.X, 0, hrp.Position.Z - tp.Z)
     if away.Magnitude < 0.01 then away = Vector3.new(1, 0, 0) end
     local spot = Vector3.new(tp.X, 0, tp.Z) + away.Unit * APPROACH_DIST
-    teleportTo(hrp, CFrame.new(spot.X, hrp.Position.Y, spot.Z) * CFrame.Angles(0, accumulatedRotation, 0))
+    tweenTo(hrp, CFrame.new(spot.X, hrp.Position.Y, spot.Z) * CFrame.Angles(0, accumulatedRotation, 0))
     hrp.AssemblyLinearVelocity = Vector3.zero
     local untilT = os.clock() + APPROACH_WAIT
     if deadline then untilT = math.min(untilT, deadline) end
@@ -1442,7 +1470,7 @@ local function stepMovement(center, half, doPerimeter, halfZ)
 end
 
 -- ====== AUTO TOKEN (NORMAL + ESPECIAL) ======
-local AUTO_TOKEN_HALF = 37.5
+local AUTO_TOKEN_HALF = 75
 local AUTO_TOKEN_MAX_QUEUE = 20
 
 -- Estado separado para cada modo
@@ -1713,7 +1741,7 @@ local function runEscape(center, reason, timeLimit)
                 if point then
                     local hrp = getHRP()
                     if hrp then
-                        teleportTo(hrp, CFrame.new(point) * CFrame.Angles(0, accumulatedRotation, 0))
+                        tweenTo(hrp, CFrame.new(point) * CFrame.Angles(0, accumulatedRotation, 0))
                         hrp.AssemblyLinearVelocity = Vector3.zero
                     end
                 end
@@ -1822,7 +1850,7 @@ local function farmField()
                 lastSpin = os.clock()
                 local hrp = getHRP()
                 if hrp then
-                    teleportTo(hrp, CFrame.new(hrp.Position) * CFrame.Angles(0, accumulatedRotation, 0))
+                    tweenTo(hrp, CFrame.new(hrp.Position) * CFrame.Angles(0, accumulatedRotation, 0))
                 end
             end
 
@@ -2074,7 +2102,7 @@ local function runBugrunField(data)
 
     local hrpTop = getHRP()
     if hrpTop then
-        teleportTo(hrpTop, CFrame.new(data.pos.X, topHeight, data.pos.Z))
+        tweenTo(hrpTop, CFrame.new(data.pos.X, topHeight, data.pos.Z))
     end
     local topStart = os.clock()
     while (os.clock() - topStart) < data.waitTop and autoFarmOn and not scriptDestroyed do
@@ -2094,7 +2122,7 @@ local function runBugrunField(data)
     pauseIfDead()
     local hDesc = getHRP()
     if hDesc then
-        teleportTo(hDesc, CFrame.new(data.pos.X, groundHeight, data.pos.Z))
+        tweenTo(hDesc, CFrame.new(data.pos.X, groundHeight, data.pos.Z))
         hDesc.AssemblyLinearVelocity = Vector3.zero
     end
     task.wait(0.1)
@@ -2126,7 +2154,7 @@ local function runBugrunField(data)
 
     local hrpCollect = getHRP()
     if hrpCollect then
-        teleportTo(hrpCollect, CFrame.new(data.pos) * CFrame.Angles(0, accumulatedRotation, 0))
+        tweenTo(hrpCollect, CFrame.new(data.pos) * CFrame.Angles(0, accumulatedRotation, 0))
         hrpCollect.AssemblyLinearVelocity = Vector3.zero
     end
     task.wait(0.2)
