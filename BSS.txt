@@ -11,13 +11,17 @@ local TweenService = game:GetService("TweenService")
 
 local player = Players.LocalPlayer
 
--- ====== SPEED ======
-local FIELD_SPEED = 90
-local TRAVEL_SPEED = 70
+-- ====== MOVIMENTO ======
+-- Andar usa Humanoid:MoveTo (walkspeed normal do jogo, não é alterada).
+-- Teleports instantâneos (CFrame direto) continuam iguais.
 local SPIN_INTERVAL = 5
 local ARRIVE_DIST = 3.5
 local TARGET_WAIT = 0.1
 local TARGET_POLLEN_PERCENT = 0.90
+local WALK_REISSUE = 0.5      -- reenvia o MoveTo a cada 0.5s para não parar no meio
+local TARGET_TIMEOUT = 8      -- desiste do alvo se não chegar em 8s (sem caminho, preso etc.)
+local PERIMETER_STEP = 15     -- studs entre os pontos do passeio pelo contorno
+local TOKEN_MAX_ABOVE_Y = 5   -- token mais de 5 studs acima do eixo Y de referência não é coletado
 
 -- ====== PRIORITY ======
 local TOKEN_LINK_ID = 1629547638 -- rbxassetid://1629547638
@@ -27,20 +31,11 @@ local SPECIAL_COLOR_TOLERANCE = 0.05 -- tolerância de cor (0-1)
 -- ====== FIELD ======
 local FIELD_CENTER = Vector3.new(-332, 70, -190)
 -- Área de farm: retângulo horizontal (X = 100, Z = 80)
-local FIELD_W = 100
-local FIELD_H = 80
+local FIELD_W = 80
+local FIELD_H = 100
 local HALF_X = FIELD_W / 2
 local HALF_Z = FIELD_H / 2
 
--- ====== HIVES ======
-local HIVES = {
-    [1] = Vector3.new(-192.00, 2.88, 337),
-    [2] = Vector3.new(-154.47, 2.88, 337),
-    [3] = Vector3.new(-115.56, 2.94, 337),
-    [4] = Vector3.new(-77.32, 2.88, 337),
-    [5] = Vector3.new(-37.62, 2.94, 337),
-    [6] = Vector3.new(-0.87, 2.94, 337),
-}
 
 local WEALTH_CLOCK_POS = Vector3.new(340.75, 48.56, 189.05)
 
@@ -69,7 +64,6 @@ local BUGRUN_COLLECT_TIME = 15 -- coleta: sai após 15s ou quando não houver ma
 local BUGRUN_FIGHT_TIME = 20 -- tempo máx de luta em qualquer field da bugrun
 local VICIOUS_MAX_FIGHT_TIME = 900 -- 15 min: se a Vicious não morrer, volta pro farm
 local BUGRUN_ENTRY_HEIGHT = 30
-local BUGRUN_DESCENT_SEC = 1
 local BUGRUN_FIGHT_HALF = 37.5
 
 -- ====== DOUBLE SPRINKLER ======
@@ -87,7 +81,7 @@ local ESCAPE_DETECT_RADIUS = 200
 local ESCAPE_AREA_SIZE = 75
 local ESCAPE_HALF = ESCAPE_AREA_SIZE / 2
 local ESCAPE_SAFE_RADIUS = 30
-local ESCAPE_TELE_INTERVAL = 0.5
+local ESCAPE_TELE_INTERVAL = 1
 local ESCAPE_TIME_LIMIT = 120
 local ESCAPE_NO_MONSTER_SEC = 3
 
@@ -95,12 +89,11 @@ local ESCAPE_NO_MONSTER_SEC = 3
 local WARNING_DISK_MEMORY = 3
 
 -- ====== TELEPORT LIMIT ======
-local TP_MAX_PER_SECOND = 5
+local TP_MAX_PER_SECOND = 2
 local TP_MAX_SAME_SPOT = 2
 local TP_WINDOW = 1
 
 -- ====== STATE ======
-local selectedHive = 1
 local autoFarmOn = false
 local wealthClockOn = true
 local gingerbreadOn = true
@@ -175,7 +168,9 @@ local honeyStartTime = nil
 local honeyGains = {}
 
 -- ====== NOCLIP ======
-local noclipOn = true
+-- Noclip desligado: o Humanoid:MoveTo precisa de colisão para andar pelo chão
+-- (com CanCollide = false o personagem cairia através do terreno).
+local noclipOn = false
 local noclipConnection = nil
 
 local function applyNoclip(char)
@@ -401,61 +396,6 @@ content.Parent = frame
 
 -- Sem UIListLayout: posicionamento manual (coluna esquerda + grade de botões)
 
--- ====== HIVE (coluna esquerda, topo) ======
-local hiveRow = Instance.new("Frame")
-hiveRow.Position = UDim2.new(0, 0, 0, 0)
-hiveRow.Size = UDim2.new(0, LEFT_W, 0, 34)
-hiveRow.BackgroundColor3 = COLOR_PANEL
-hiveRow.BorderSizePixel = 0
-hiveRow.LayoutOrder = 1
-hiveRow.Parent = content
-local hiveRowCorner = Instance.new("UICorner")
-hiveRowCorner.CornerRadius = UDim.new(0, 10)
-hiveRowCorner.Parent = hiveRow
-local hiveRowStroke = Instance.new("UIStroke")
-hiveRowStroke.Color = COLOR_BORDER
-hiveRowStroke.Thickness = 1
-hiveRowStroke.Transparency = 0.5
-hiveRowStroke.Parent = hiveRow
-
-local hiveLabel = Instance.new("TextLabel")
-hiveLabel.Size = UDim2.new(0, 60, 1, 0)
-hiveLabel.Position = UDim2.new(0, 12, 0, 0)
-hiveLabel.BackgroundTransparency = 1
-hiveLabel.Text = "Hive:"
-hiveLabel.TextColor3 = COLOR_TEXT_DIM
-hiveLabel.Font = Enum.Font.GothamMedium
-hiveLabel.TextSize = 14
-hiveLabel.TextXAlignment = Enum.TextXAlignment.Left
-hiveLabel.Parent = hiveRow
-
-local hiveBox = Instance.new("TextBox")
-hiveBox.Size = UDim2.new(0, 70, 0, 28)
-hiveBox.Position = UDim2.new(1, -84, 0.5, -14)
-hiveBox.BackgroundColor3 = COLOR_PANEL_2
-hiveBox.TextColor3 = COLOR_YELLOW
-hiveBox.Text = "1"
-hiveBox.Font = Enum.Font.GothamBold
-hiveBox.TextSize = 15
-hiveBox.ClearTextOnFocus = false
-hiveBox.Parent = hiveRow
-local hiveBoxCorner = Instance.new("UICorner")
-hiveBoxCorner.CornerRadius = UDim.new(0, 8)
-hiveBoxCorner.Parent = hiveBox
-local hiveBoxStroke = Instance.new("UIStroke")
-hiveBoxStroke.Color = COLOR_BORDER
-hiveBoxStroke.Thickness = 1
-hiveBoxStroke.Transparency = 0.3
-hiveBoxStroke.Parent = hiveBox
-
-hiveBox.FocusLost:Connect(function()
-    local n = tonumber(hiveBox.Text)
-    if n and n >= 1 and n <= 6 then
-        selectedHive = n
-    else
-        hiveBox.Text = tostring(selectedHive)
-    end
-end)
 
 -- ====== BUTTONS ======
 local baseColors = setmetatable({}, { __mode = "k" })
@@ -554,7 +494,7 @@ local btnBreak = createButton("BREAK", COLOR_GRAY, 10, content)
 
 -- ====== STATUS ======
 local statusBox = Instance.new("Frame")
-statusBox.Position = UDim2.new(0, 0, 0, 42)
+statusBox.Position = UDim2.new(0, 0, 0, 0)
 statusBox.Size = UDim2.new(0, LEFT_W, 0, 78)
 statusBox.BackgroundColor3 = COLOR_PANEL
 statusBox.BorderSizePixel = 0
@@ -709,6 +649,56 @@ local function getHRP()
     return c and c:FindFirstChild("HumanoidRootPart")
 end
 
+-- ====== WALK (Humanoid:MoveTo) ======
+local function getHumanoid()
+    local c = player.Character
+    return c and c:FindFirstChildOfClass("Humanoid")
+end
+
+local function distXZ(a, b)
+    local dx, dz = a.X - b.X, a.Z - b.Z
+    return math.sqrt(dx * dx + dz * dz)
+end
+
+local walkGoal = nil        -- destino atual do Humanoid
+local walkGoalSince = 0     -- os.clock() de quando começou a andar até ele
+local walkReissueAt = 0
+
+local function clearWalkGoal()
+    walkGoal = nil
+    walkReissueAt = 0
+end
+
+-- Chamado a cada frame pelos loops: manda o Humanoid andar até dest sem bloquear.
+-- Retorna "arrived", "walking", "timeout" ou "invalid".
+local function walkStep(dest)
+    local hum = getHumanoid()
+    local hrp = getHRP()
+    if not hum or not hrp or not isAlive() then return "invalid" end
+
+    if distXZ(hrp.Position, dest) <= ARRIVE_DIST then
+        clearWalkGoal()
+        return "arrived"
+    end
+
+    local now = os.clock()
+    if not walkGoal or distXZ(walkGoal, dest) > 0.5 then
+        walkGoal = dest
+        walkGoalSince = now
+        walkReissueAt = 0
+    end
+    if now - walkGoalSince >= TARGET_TIMEOUT then
+        clearWalkGoal()
+        return "timeout"
+    end
+    if now >= walkReissueAt then
+        walkReissueAt = now + WALK_REISSUE
+        -- usa o Y atual: o personagem anda pelo chão, não tenta subir até o Y do alvo
+        hum:MoveTo(Vector3.new(dest.X, hrp.Position.Y, dest.Z))
+    end
+    return "walking"
+end
+
 -- ====== TELEPORT LIMIT ======
 local tpHistory = {}
 
@@ -803,7 +793,7 @@ local function pauseIfDead(isBattle)
 end
 
 -- ====== VICIOUS BEE ======
-local VICIOUS_TELE_INTERVAL = 0.5
+local VICIOUS_TELE_INTERVAL = 1
 local VICIOUS_BATTLE_RADIUS = 25
 local VICIOUS_DISK_MARGIN = 2
 
@@ -911,6 +901,7 @@ end
 
 local function viciousBattle()
     viciousInProgress = true
+    clearWalkGoal() -- a luta teleporta: a meta de caminhada anterior não vale mais
     local clickBefore = clickOn
     clickOn = true
     setStatus("Vicious Bee: battle started!")
@@ -944,8 +935,11 @@ local function viciousBattle()
 
     clickOn = clickBefore
     viciousInProgress = false
+    clearWalkGoal()
     setStatus("Vicious Bee: over, back to normal.")
 end
+
+local viciousReturnCFrame = nil -- posição de antes da vicious, para voltar por teleporte
 
 task.spawn(function()
     while not scriptDestroyed do
@@ -953,9 +947,14 @@ task.spawn(function()
             local wts = waitingThorns()
             if #wts > 0 then
                 viciousInProgress = true
+                clearWalkGoal()
+                -- guarda onde estava e esvazia a fila de tokens do farm (o auto token é limpo no loop dele)
+                local hrp = getHRP()
+                viciousReturnCFrame = hrp and hrp.CFrame
+                targetQueue = {}
+                currentTarget = nil
                 setStatus("Vicious Bee: WaitingThorn detected, going to it...")
                 local pos = positionOf(wts[1])
-                local hrp = getHRP()
                 if pos and hrp then
                     teleportTo(hrp, CFrame.new(pos))
                     hrp.AssemblyLinearVelocity = Vector3.zero
@@ -976,6 +975,14 @@ task.spawn(function()
                     viciousInProgress = false
                     setStatus("Vicious Bee: Thorn did not appear, back to normal.")
                 end
+
+                -- volta exatamente para o ponto de antes da vicious (por teleporte)
+                local hrpBack = getHRP()
+                if viciousReturnCFrame and hrpBack and not scriptDestroyed then
+                    teleportTo(hrpBack, viciousReturnCFrame)
+                    hrpBack.AssemblyLinearVelocity = Vector3.zero
+                end
+                viciousReturnCFrame = nil
             end
         end
         task.wait(1)
@@ -1261,10 +1268,17 @@ local function bugrunCanCollect(part)
     return isTokenLink(part) or isSpecialToken(part)
 end
 
+local function tokenInReach(part, refY)
+    return part.Position.Y <= refY + TOKEN_MAX_ABOVE_Y
+end
+
 local function queuePart(part, center, half, onlySpecial, halfZ)
     if scriptDestroyed then return end
+    if viciousInProgress then return end -- durante a vicious não entra token na fila
     if not isValidPart(part) then return end
     if center and half and not inArea(part, center, half, halfZ) then return end
+    -- token acima de TOKEN_MAX_ABOVE_Y studs do eixo Y do campo/bugrun não é coletado: ignora
+    if center and not tokenInReach(part, center.Y) then return end
     if isVisited(part) then return end
     if inQueue(part) then return end
     if #targetQueue >= 20 then return end
@@ -1362,7 +1376,7 @@ local function startApproach(target, deadline)
 end
 
 -- ====== NON-BLOCKING TOKEN COLLECTION ======
-local TOKEN_STAY_TIME = 0.1
+local TOKEN_STAY_TIME = 0
 local tokenStayUntil = 0
 local tokenStayTarget = nil
 
@@ -1410,36 +1424,19 @@ local function perimeterPoint(dist)
 end
 
 local function stepMovement(center, half, doPerimeter, halfZ)
-    local hrp = getHRP()
-    if not hrp then return end
-
     if currentTarget and isValidPart(currentTarget) and inArea(currentTarget, center, half, halfZ) then
-        local destXZ = Vector3.new(currentTarget.Position.X, 0, currentTarget.Position.Z)
-        local curXZ = Vector3.new(hrp.Position.X, 0, hrp.Position.Z)
-        local delta = destXZ - curXZ
-        local dist = delta.Magnitude
-        if dist > ARRIVE_DIST then
-            local dir = delta.Unit
-            local step = math.min(FIELD_SPEED * 0.03, dist)
-            local newXZ = curXZ + dir * step
-            hrp.CFrame = CFrame.new(newXZ.X, hrp.Position.Y, newXZ.Z) * CFrame.Angles(0, accumulatedRotation, 0)
-        else
+        local status = walkStep(currentTarget.Position)
+        if status == "arrived" then
             tokenStayTarget = currentTarget
             tokenStayUntil = os.clock() + TOKEN_STAY_TIME
+        elseif status == "timeout" then
+            markVisited(currentTarget)
+            currentTarget = nil
         end
     elseif doPerimeter then
-        local step = FIELD_SPEED * 0.03
-        perimeterDist = (perimeterDist + step) % PERIMETER_TOTAL
-        local pointP = perimeterPoint(perimeterDist)
-        local curXZ = Vector3.new(hrp.Position.X, 0, hrp.Position.Z)
-        local destXZ = Vector3.new(pointP.X, 0, pointP.Z)
-        local delta = destXZ - curXZ
-        local dist = delta.Magnitude
-        if dist > 0.01 then
-            local dir = delta.Unit
-            local move = math.min(step, dist)
-            local newXZ = curXZ + dir * move
-            hrp.CFrame = CFrame.new(newXZ.X, hrp.Position.Y, newXZ.Z) * CFrame.Angles(0, accumulatedRotation, 0)
+        local status = walkStep(perimeterPoint(perimeterDist))
+        if status == "arrived" or status == "timeout" then
+            perimeterDist = (perimeterDist + PERIMETER_STEP) % PERIMETER_TOTAL
         end
     end
 end
@@ -1476,10 +1473,12 @@ end
 -- allowed: "normal" (todos, prioridade link > especial > normal) ou "special" (só link + especial)
 local function queueAutoToken(state, part, mode)
     if scriptDestroyed then return end
+    if viciousInProgress then return end -- durante a vicious não entra token na fila
     if not isValidPart(part) then return end
     local hrpRef = getHRP()
     if not hrpRef then return end
     if not inArea(part, hrpRef.Position, AUTO_TOKEN_HALF) then return end
+    if not tokenInReach(part, hrpRef.Position.Y) then return end
     if state.visited[part] or autoTokenInQueue(state, part) then return end
     if #state.queue >= AUTO_TOKEN_MAX_QUEUE then return end
 
@@ -1566,22 +1565,13 @@ local function autoTokenStep(state, mode)
         end
     end
 
-    local hrp = getHRP()
-    if not hrp then return end
-
-    local destXZ = Vector3.new(state.target.Position.X, 0, state.target.Position.Z)
-    local curXZ = Vector3.new(hrp.Position.X, 0, hrp.Position.Z)
-    local delta = destXZ - curXZ
-    local dist = delta.Magnitude
-    if dist > ARRIVE_DIST then
-        local dir = delta.Unit
-        local step = math.min(FIELD_SPEED * 0.03, dist)
-        local newXZ = curXZ + dir * step
-        hrp.CFrame = CFrame.new(newXZ.X, hrp.Position.Y, newXZ.Z) * CFrame.Angles(0, accumulatedRotation, 0)
-    else
-        hrp.CFrame = CFrame.new(state.target.Position.X, hrp.Position.Y, state.target.Position.Z) * CFrame.Angles(0, accumulatedRotation, 0)
+    local status = walkStep(state.target.Position)
+    if status == "arrived" then
         state.stayTarget = state.target
         state.stayUntil = os.clock() + TOKEN_STAY_TIME
+    elseif status == "timeout" then
+        state.visited[state.target] = true
+        state.target = nil
     end
 end
 
@@ -1589,12 +1579,23 @@ task.spawn(function()
     local wasOnNormal = false
     local wasOnSpecial = false
     while not scriptDestroyed do
+        -- vicious: esvazia a fila do auto token e pausa; ao acabar, os tokens da área são reenfileirados
+        if viciousInProgress then
+            for _, st in pairs(autoTokenState) do
+                st.queue = {}
+                st.target = nil
+                st.stayTarget = nil
+            end
+            wasOnNormal = false
+            wasOnSpecial = false
+        end
+
         if autoTokenOn then
-            if not wasOnNormal then
+            if not wasOnNormal and not viciousInProgress then
                 wasOnNormal = true
                 queueExistingAutoToken(autoTokenState.normal, "normal")
             end
-            if not autoFarmOn then
+            if not autoFarmOn and not viciousInProgress then
                 autoTokenStep(autoTokenState.normal, "normal")
             end
         else
@@ -1608,11 +1609,12 @@ task.spawn(function()
         end
 
         if autoTokenSpecialOn then
-            if not wasOnSpecial then
+            if not wasOnSpecial and not viciousInProgress then
                 wasOnSpecial = true
                 queueExistingAutoToken(autoTokenState.special, "special")
             end
-            if not autoFarmOn then
+            -- um único Humanoid: se as duas estiverem ligadas, o normal tem prioridade
+            if not autoFarmOn and not autoTokenOn and not viciousInProgress then
                 autoTokenStep(autoTokenState.special, "special")
             end
         else
@@ -1845,10 +1847,36 @@ local function farmField()
     tokenStayTarget = nil
 end
 
--- ====== GO TO HIVE ======
+-- ====== GO TO HIVE (acha a plataforma cujo Circle.SurfaceGui.TextLabel é o nome do player) ======
+local function findMyHive()
+    local hp = Workspace:FindFirstChild("HivePlatforms")
+    if not hp then return nil end
+    for _, plat in ipairs(hp:GetChildren()) do
+        local circle = plat:FindFirstChild("Circle")
+        local sg = circle and circle:FindFirstChild("SurfaceGui")
+        local lbl = sg and sg:FindFirstChild("TextLabel")
+        if lbl and lbl.Text == player.Name then
+            return circle
+        end
+    end
+    return nil
+end
+
+local function circlePosition(circle)
+    if circle:IsA("BasePart") then return circle.Position end
+    if circle:IsA("Model") then return circle:GetPivot().Position end
+    return nil
+end
+
 local function goToHive()
-    setStatus("Going back to Hive " .. selectedHive)
-    moveTo(HIVES[selectedHive])
+    local circle = findMyHive()
+    local pos = circle and circlePosition(circle)
+    if not pos then
+        setStatus("Hive não encontrada (nenhuma plataforma com seu nome)")
+        return
+    end
+    setStatus("Going back to my Hive (Circle)...")
+    moveTo(pos + Vector3.new(0, 3, 0))
     task.wait(1)
     setStatus("Pressing E at the Hive...")
     for i = 1, 3 do
@@ -2063,17 +2091,13 @@ local function runBugrunField(data)
     if scriptDestroyed or not autoFarmOn then return false end
 
     setStatus("Bugrun: descending to the ground of the " .. data.name .. "...")
-    local descStart = os.clock()
-    while (os.clock() - descStart) < BUGRUN_DESCENT_SEC and autoFarmOn and not scriptDestroyed do
-        pauseIfDead()
-        local f = (os.clock() - descStart) / BUGRUN_DESCENT_SEC
-        local h = getHRP()
-        if h then
-            h.CFrame = CFrame.new(data.pos.X, topHeight + (groundHeight - topHeight) * f, data.pos.Z)
-            h.AssemblyLinearVelocity = Vector3.zero
-        end
-        task.wait(0.03)
+    pauseIfDead()
+    local hDesc = getHRP()
+    if hDesc then
+        teleportTo(hDesc, CFrame.new(data.pos.X, groundHeight, data.pos.Z))
+        hDesc.AssemblyLinearVelocity = Vector3.zero
     end
+    task.wait(0.1)
     if scriptDestroyed or not autoFarmOn then return false end
 
     clickOn = true
