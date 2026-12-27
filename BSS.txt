@@ -12,37 +12,33 @@ local TweenService = game:GetService("TweenService")
 local player = Players.LocalPlayer
 
 -- ====== MOVIMENTO ======
--- Andar usa Humanoid:MoveTo (walkspeed normal do jogo, não é alterada).
--- Teleports instantâneos (CFrame direto) continuam iguais.
 local SPIN_INTERVAL = 5
 local ARRIVE_DIST = 3.5
 local TARGET_WAIT = 0.1
 local TARGET_POLLEN_PERCENT = 0.90
-local WALK_REISSUE = 0.5      -- reenvia o MoveTo a cada 0.5s para não parar no meio
-local TARGET_TIMEOUT = 8      -- desiste do alvo se não chegar em 8s (sem caminho, preso etc.)
-local PERIMETER_STEP = 15     -- studs entre os pontos do passeio pelo contorno
-local TOKEN_MAX_ABOVE_Y = 5   -- token mais de 5 studs acima do eixo Y de referência não é coletado
+local WALK_REISSUE = 0.5
+local TARGET_TIMEOUT = 8
+local PERIMETER_STEP = 15
+local TOKEN_MAX_ABOVE_Y = 5
 
 -- ====== PRIORITY ======
-local TOKEN_LINK_ID = 1629547638 -- rbxassetid://1629547638
-local SPECIAL_TOKEN_COLOR = Color3.fromRGB(110, 244, 240) -- ciano neon (drops de monstros)
-local SPECIAL_COLOR_TOLERANCE = 0.05 -- tolerância de cor (0-1)
+local TOKEN_LINK_ID = 1629547638
+local SPECIAL_TOKEN_COLOR = Color3.fromRGB(110, 244, 240)
+local SPECIAL_COLOR_TOLERANCE = 0.05
 
 -- ====== FIELD ======
 local FIELD_CENTER = Vector3.new(-332, 70, -190)
--- Área de farm: retângulo horizontal (X = 100, Z = 80)
 local FIELD_W = 80
 local FIELD_H = 100
 local HALF_X = FIELD_W / 2
 local HALF_Z = FIELD_H / 2
-
 
 local WEALTH_CLOCK_POS = Vector3.new(340.75, 48.56, 189.05)
 
 -- ====== NOVOS ITENS (2h de delay) ======
 local GINGERBREAD_POS = Vector3.new(-202.49, 2.62, 95.63)
 local ANT_PASS_POS     = Vector3.new(128.54, 29.46, 493.82)
-local SPECIAL_ITEM_COOLDOWN = 7200 -- 2 horas
+local SPECIAL_ITEM_COOLDOWN = 7200
 
 -- ====== TOYS / VICIOUS (config) ======
 local X = {
@@ -53,23 +49,23 @@ local X = {
         stockings   = { name = "Stockings",               cooldown = 3600 },
         honeyWreath = { name = "Honey Bee Wreath",        cooldown = 1800 },
     },
-    cooldownState = {},   -- chave -> os.time() da última vez que o item foi usado
-    enabled = { stockings = true, honeyWreath = true }, -- botões da GUI
-    burstDelay = 9,      -- stockings e honey wreath: espera 9s depois do useToy (1s) = 10s depois de apertar E
-    burstHalf = 15,      -- burst de token: quadrado 15x15 em volta do item
-    burstMin = 10,         -- coleta ativa por pelo menos 5s
-    burstMax = 20,        -- e no máximo 10s
-    visionHalf = 75,      -- área 150x150 para procurar tokens Impale/Rage na vicious
-    keepDist = 50,        -- farm: distância mínima do monstro no escape (dentro do CENTRO FIELD)
-    heightAbove = 8,      -- vicious: 8 studs acima do chão (WaitingThorn)
-    teleHalf = 25,        -- vicious: teleporte aleatório dentro de 50x50 em volta da bee
-    checkInterval = 0.01, -- checagem dos discos e do caminho na vicious
+    cooldownState = {},
+    enabled = { stockings = true, honeyWreath = true },
+    burstDelay = 9,
+    burstHalf = 15,
+    burstMin = 10,
+    burstMax = 20,
+    visionHalf = 75,
+    keepDist = 50,
+    heightAbove = 8,
+    teleHalf = 25,
+    checkInterval = 0.01,
     impaleId = 2319083910,
     rageId = 1442700745,
 }
 
--- ====== BUGRUN DATA (spawn time in seconds) ======
-local SPAWN_SAFETY = 30 -- +30s of safety margin
+-- ====== BUGRUN DATA ======
+local SPAWN_SAFETY = 30
 
 local BUGRUN_FIELDS = {
     { name = "Blue Flower", pos = Vector3.new(119.82, 3.63, 94.86), spawnTime = 300, waitTop = 5 },
@@ -84,9 +80,9 @@ local BUGRUN_FIELDS = {
 -- ====== BUGRUN CONFIG ======
 local BUGRUN_HALF = 25
 local BUGRUN_COLLECT_HALF = 50
-local BUGRUN_COLLECT_TIME = 15 -- coleta: sai após 15s ou quando não houver mais especial na área
-local BUGRUN_FIGHT_TIME = 20 -- tempo máx de luta em qualquer field da bugrun
-local VICIOUS_MAX_FIGHT_TIME = 900 -- 15 min: se a Vicious não morrer, volta pro farm
+local BUGRUN_COLLECT_TIME = 15
+local BUGRUN_FIGHT_TIME = 20
+local VICIOUS_MAX_FIGHT_TIME = 900
 local BUGRUN_ENTRY_HEIGHT = 30
 local BUGRUN_FIGHT_HALF = 37.5
 
@@ -96,9 +92,9 @@ local SPRINKLER_SPACING = 3
 local SPRINKLER_WAIT = 0.15
 
 -- ====== APPROACH / RECHECK ======
-local APPROACH_DIST = 10 -- bugrun: teleporta a 10 studs do primeiro collectible
-local APPROACH_WAIT = 1 -- espera 1s depois de teleportar
-local RECHECK_DELAY = 3 -- checa de novo o collectible 3s depois de coletado
+local APPROACH_DIST = 10
+local APPROACH_WAIT = 1
+local RECHECK_DELAY = 3
 
 -- ====== MONSTER ESCAPE ======
 local ESCAPE_DETECT_RADIUS = 200
@@ -178,7 +174,6 @@ local bugrunCurrentArea = nil
 
 local lastKill = {}
 
--- lista de collectibles já coletados que serão reconferidos
 local recheckList = {}
 local approachUntil = 0
 local approachPending = false
@@ -190,8 +185,6 @@ local honeyStartTime = nil
 local honeyGains = {}
 
 -- ====== NOCLIP ======
--- Noclip desligado: o Humanoid:MoveTo precisa de colisão para andar pelo chão
--- (com CanCollide = false o personagem cairia através do terreno).
 local noclipOn = false
 local noclipConnection = nil
 
@@ -284,12 +277,11 @@ local COLOR_WHITE    = Color3.fromRGB(255, 255, 255)
 local COLOR_PINK    = Color3.fromRGB(255, 150, 200)
 local COLOR_ORANGE  = Color3.fromRGB(245, 135, 40)
 
--- layout compacto
 local FRAME_W, FRAME_H, TITLE_H = 300, 306, 36
 local PAD = 10
 local BTN_H, BTN_GAP = 28, 6
 local BTN_W = (FRAME_W - PAD * 2 - BTN_GAP) / 2
-local GRID_Y = 96 -- y da grade dentro do conteúdo (abaixo do status e do honey)
+local GRID_Y = 96
 
 local function addCorner(parent, radius)
     local c = Instance.new("UICorner")
@@ -305,7 +297,6 @@ local function addStroke(parent, color, transparency)
     st.Parent = parent
 end
 
--- janela
 local frame = Instance.new("Frame")
 frame.Size = UDim2.new(0, FRAME_W, 0, FRAME_H)
 frame.Position = UDim2.new(0, 20, 0, 20)
@@ -322,7 +313,6 @@ frameGradient.Rotation = 90
 frameGradient.Color = ColorSequence.new(Color3.fromRGB(36, 39, 52), Color3.fromRGB(20, 22, 29))
 frameGradient.Parent = frame
 
--- barra de título
 local titleBar = Instance.new("Frame")
 titleBar.Size = UDim2.new(1, 0, 0, TITLE_H)
 titleBar.BackgroundColor3 = COLOR_PANEL
@@ -360,14 +350,12 @@ minimizeBtn.AutoButtonColor = false
 minimizeBtn.Parent = titleBar
 addCorner(minimizeBtn, 6)
 
--- conteúdo (abaixo da barra de título)
 local content = Instance.new("Frame")
 content.Size = UDim2.new(1, 0, 1, -TITLE_H)
 content.Position = UDim2.new(0, 0, 0, TITLE_H)
 content.BackgroundTransparency = 1
 content.Parent = frame
 
--- status
 local statusBox = Instance.new("Frame")
 statusBox.Position = UDim2.new(0, PAD, 0, 8)
 statusBox.Size = UDim2.new(1, -PAD * 2, 0, 26)
@@ -388,7 +376,6 @@ statusLabel.TextXAlignment = Enum.TextXAlignment.Left
 statusLabel.TextTruncate = Enum.TextTruncate.AtEnd
 statusLabel.Parent = statusBox
 
--- honey
 local honeyFrame = Instance.new("Frame")
 honeyFrame.Position = UDim2.new(0, PAD, 0, 42)
 honeyFrame.Size = UDim2.new(1, -PAD * 2, 0, 46)
@@ -430,7 +417,6 @@ honeyRateLabel.TextSize = 18
 honeyRateLabel.TextXAlignment = Enum.TextXAlignment.Left
 honeyRateLabel.Parent = honeyFrame
 
--- botões
 local baseColors = setmetatable({}, { __mode = "k" })
 local hovered = {}
 
@@ -487,7 +473,6 @@ local btnHoney       = createButton("HONEY WREATH", 1, 3, content)
 local btnBreak       = createButton("BREAK", 0, 4, content, true)
 setButtonColor(btnBreak, COLOR_RED)
 
--- arrastar a janela
 local dragging, dragInput, dragStart, startPos = false, nil, nil, nil
 frame.InputBegan:Connect(function(input)
     if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
@@ -514,7 +499,6 @@ UserInputService.InputChanged:Connect(function(input)
     end
 end)
 
--- minimizar
 local minimized = false
 minimizeBtn.MouseButton1Click:Connect(function()
     minimized = not minimized
@@ -571,7 +555,6 @@ local function getHRP()
     return c and c:FindFirstChild("HumanoidRootPart")
 end
 
--- ====== WALK (Humanoid:MoveTo) ======
 local function getHumanoid()
     local c = player.Character
     return c and c:FindFirstChildOfClass("Humanoid")
@@ -582,8 +565,8 @@ local function distXZ(a, b)
     return math.sqrt(dx * dx + dz * dz)
 end
 
-local walkGoal = nil        -- destino atual do Humanoid
-local walkGoalSince = 0     -- os.clock() de quando começou a andar até ele
+local walkGoal = nil
+local walkGoalSince = 0
 local walkReissueAt = 0
 
 local function clearWalkGoal()
@@ -591,8 +574,6 @@ local function clearWalkGoal()
     walkReissueAt = 0
 end
 
--- Chamado a cada frame pelos loops: manda o Humanoid andar até dest sem bloquear.
--- Retorna "arrived", "walking", "timeout" ou "invalid".
 local function walkStep(dest)
     local hum = getHumanoid()
     local hrp = getHRP()
@@ -615,7 +596,6 @@ local function walkStep(dest)
     end
     if now >= walkReissueAt then
         walkReissueAt = now + WALK_REISSUE
-        -- usa o Y atual: o personagem anda pelo chão, não tenta subir até o Y do alvo
         hum:MoveTo(Vector3.new(dest.X, hrp.Position.Y, dest.Z))
     end
     return "walking"
@@ -669,9 +649,9 @@ local function teleportTo(part, cf)
     return true
 end
 
--- ====== TWEEN (movimento gradual a 100 studs/s; se demorar mais de 30s, teleporta instantâneo) ======
-local TWEEN_SPEED = 100       -- studs por segundo
-local TWEEN_MAX_TIME = 30     -- acima disso o deslocamento vira teleporte instantâneo
+-- ====== TWEEN ======
+local TWEEN_SPEED = 100
+local TWEEN_MAX_TIME = 30
 
 local function tweenTo(part, cf)
     if scriptDestroyed or not part or not part.Parent then return false end
@@ -686,7 +666,6 @@ local function tweenTo(part, cf)
     end
     local tween = TweenService:Create(part, TweenInfo.new(duration, Enum.EasingStyle.Linear), { CFrame = cf })
     tween:Play()
-    -- espera o tween terminar (mantém a sequência do script), cancela se morrer ou o script parar
     while tween.PlaybackState == Enum.PlaybackState.Playing do
         if scriptDestroyed or not part.Parent or not isAlive() then
             tween:Cancel()
@@ -777,9 +756,7 @@ local function positionOf(obj)
     return part and part.Position
 end
 
--- ====== WARNING DISK MEMORY (2.5s) ======
--- a área de um disco fica bloqueada enquanto ele existir e por 2.5s depois que sumir
-local warningDiskHistory = {}   -- chave da posição -> { pos, radius, t = última vez visto }
+local warningDiskHistory = {}
 
 local function recordWarningDisks(disks)
     local now = os.clock()
@@ -794,7 +771,6 @@ local function recordWarningDisks(disks)
     end
 end
 
--- discos que bloqueiam agora (existem ou sumiram há menos de WARNING_DISK_MEMORY)
 local function activeBlockDisks()
     local now = os.clock()
     local list = {}
@@ -844,7 +820,6 @@ local function warningDisks()
     return list
 end
 
--- ponto aleatório dentro de um círculo de raio `radius` em volta de `center`
 local function randomPointInCircle(center, radius)
     local a = math.random() * math.pi * 2
     local r = radius * math.sqrt(math.random())
@@ -861,7 +836,6 @@ local function pointInDisks(p, disks)
     return false
 end
 
--- ponto aleatório no círculo da bee que não está dentro de nenhum disco
 local function pickFreePoint(center, disks)
     for _ = 1, 20 do
         local p = randomPointInCircle(center, VICIOUS_BATTLE_RADIUS)
@@ -880,7 +854,6 @@ local function decalAssetId(part)
     return tonumber(tex:match("rbxassetid://(%d+)") or tex:match("(%d+)"))
 end
 
--- distância no plano XZ de p até o segmento a-b
 local function segDistXZ(a, b, p)
     local dx, dz = b.X - a.X, b.Z - a.Z
     local len2 = dx * dx + dz * dz
@@ -892,7 +865,6 @@ local function segDistXZ(a, b, p)
     return math.sqrt(ex * ex + ez * ez)
 end
 
--- primeiro warning disk que o trecho a-b atravessa (ignora o disk onde o personagem já está)
 local function disksBlockingSegment(a, b, disks)
     for _, d in ipairs(disks) do
         local ax, az = a.X - d.pos.X, a.Z - d.pos.Z
@@ -904,7 +876,6 @@ local function disksBlockingSegment(a, b, disks)
     return nil
 end
 
--- ponto de desvio contornando o disk bloqueante, pelo lado que dá o caminho mais curto livre
 local function detourAround(from, to, d, disks)
     local dir = Vector3.new(to.X - from.X, 0, to.Z - from.Z)
     if dir.Magnitude < 0.01 then return nil end
@@ -922,7 +893,6 @@ local function detourAround(from, to, d, disks)
     return best
 end
 
--- token Impale ou Rage mais próximo dentro da área 150x150 em volta do personagem
 local function viciousToken(center)
     local folder = Workspace:FindFirstChild("Collectibles")
     if not folder then return nil end
@@ -941,9 +911,6 @@ local function viciousToken(center)
     return best
 end
 
--- altura da vicious: 8 studs acima do chão (altura do WaitingThorn)
-
--- ponto aleatório no quadrado 50x50 em volta da bee, fora dos discos
 local function safePointNear(center, groundY)
     local disks = warningDisks()
     for _ = 1, 30 do
@@ -960,7 +927,7 @@ end
 
 local function viciousBattle(groundY)
     viciousInProgress = true
-    clearWalkGoal() -- a luta teleporta: a meta de caminhada anterior não vale mais
+    clearWalkGoal()
     local clickBefore = clickOn
     clickOn = true
     setStatus("Vicious Bee: battle started!")
@@ -981,18 +948,16 @@ local function viciousBattle(groundY)
             local hrp = getHRP()
             local point = nil
 
-            -- token Impale/Rage na área: se não tiver disk em cima dele, teleporta pro token
             local tok = hrp and viciousToken(hrp.Position)
             if tok then
                 local tp = tok.Position
                 local cand = Vector3.new(tp.X, (groundY or tp.Y) + X.heightAbove, tp.Z)
-                warningDisks() -- atualiza a memória dos discos
+                warningDisks()
                 if not pointInDisks(cand, activeBlockDisks()) then
                     point = cand
                 end
             end
 
-            -- sem token liberado: teleporte aleatório normal dentro de 50x50 da bee
             if not point then
                 local thorn = thorns[math.random(#thorns)]
                 local center = positionOf(thorn)
@@ -1017,7 +982,7 @@ local function viciousBattle(groundY)
     setStatus("Vicious Bee: over, back to normal.")
 end
 
-local viciousReturnCFrame = nil -- posição de antes da vicious, para voltar por teleporte
+local viciousReturnCFrame = nil
 
 task.spawn(function()
     while not scriptDestroyed do
@@ -1026,7 +991,6 @@ task.spawn(function()
             if #wts > 0 then
                 viciousInProgress = true
                 clearWalkGoal()
-                -- guarda onde estava e esvazia a fila de tokens do farm (o auto token é limpo no loop dele)
                 local hrp = getHRP()
                 viciousReturnCFrame = hrp and hrp.CFrame
                 targetQueue = {}
@@ -1055,7 +1019,6 @@ task.spawn(function()
                     setStatus("Vicious Bee: Thorn did not appear, back to normal.")
                 end
 
-                -- volta exatamente para o ponto de antes da vicious (por teleporte)
                 local hrpBack = getHRP()
                 if viciousReturnCFrame and hrpBack and not scriptDestroyed then
                     tweenTo(hrpBack, viciousReturnCFrame)
@@ -1196,14 +1159,43 @@ local function moveTo(destination)
     return true
 end
 
+-- ====== INPUT (CORRIGIDO) ======
 local function pressKey(key)
-    pcall(function() VirtualInputManager:SendKeyEvent(true, key, false, game) end)
-    task.wait(0.1)
-    pcall(function() VirtualInputManager:SendKeyEvent(false, key, false, game) end)
+    local ok, err = pcall(function()
+        VirtualInputManager:SendKeyEvent(true, key, false, game)
+    end)
+    if not ok then warn("[BSS] SendKeyEvent DOWN falhou:", err) end
+    task.wait(0.18)
+    pcall(function()
+        VirtualInputManager:SendKeyEvent(false, key, false, game)
+    end)
 end
 
-local function press1() pcall(function() pressKey(Enum.KeyCode.One) end) end
-local function pressE() pressKey(Enum.KeyCode.E) end
+local function press1()
+    if scriptDestroyed or not isAlive() then return false end
+    pressKey(Enum.KeyCode.One)
+    return true
+end
+
+local function pressE()
+    if scriptDestroyed or not isAlive() then return false end
+    if not getHRP() then return false end
+    pressKey(Enum.KeyCode.E)
+    return true
+end
+
+-- ====== TESTE DE INPUT ======
+task.spawn(function()
+    task.wait(2)
+    local ok, err = pcall(function()
+        VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.E, false, game)
+        VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.E, false, game)
+    end)
+    if not ok then
+        warn("[BSS] VirtualInputManager.SendKeyEvent BLOQUEADO:", err)
+        setStatus("AVISO: SendKeyEvent bloqueado! E/1 não vão funcionar.")
+    end
+end)
 
 -- ====== DOUBLE SPRINKLER ======
 local function placeDoubleSprinkler()
@@ -1247,7 +1239,7 @@ task.spawn(function()
                 task.wait(0.05)
                 VirtualInputManager:SendMouseButtonEvent(0, 0, 0, false, game, 0)
             end)
-            task.wait(0.4 + math.random() * 0.2) -- delay aleatório entre cliques (0.4 a 0.6s)
+            task.wait(0.4 + math.random() * 0.2)
         else
             task.wait(0.1)
         end
@@ -1274,14 +1266,11 @@ local function inQueue(part)
     return false
 end
 
--- marca como coletado e guarda na lista para reconferir depois
 local function markCollected(part)
     visited[part] = true
     table.insert(recheckList, { part = part, t = os.clock() })
 end
 
--- passados RECHECK_DELAY s desde a coleta: se o collectible sumiu, esquece;
--- se ainda existe, volta pra fila (e será coletado de novo)
 local function processRecheck()
     local now = os.clock()
     for i = #recheckList, 1, -1 do
@@ -1324,7 +1313,6 @@ local function isTokenLink(part)
     return tonumber(id) == TOKEN_LINK_ID
 end
 
--- NOVO: detecta token especial pela cor Color3 110, 244, 240
 local function isSpecialToken(part)
     if not isValidPart(part) then return false end
     local ok, color = pcall(function() return part.Color end)
@@ -1335,14 +1323,12 @@ local function isSpecialToken(part)
     return dr <= SPECIAL_COLOR_TOLERANCE and dg <= SPECIAL_COLOR_TOLERANCE and db <= SPECIAL_COLOR_TOLERANCE
 end
 
--- Retorna prioridade: 1 = token link, 2 = especial, 3 = normal
 local function tokenPriority(part)
     if isTokenLink(part) then return 1 end
     if isSpecialToken(part) then return 2 end
     return 3
 end
 
--- NOVO: filtro de coleta para bugrun (só link + especial)
 local function bugrunCanCollect(part)
     return isTokenLink(part) or isSpecialToken(part)
 end
@@ -1353,10 +1339,9 @@ end
 
 local function queuePart(part, center, half, onlySpecial, halfZ)
     if scriptDestroyed then return end
-    if viciousInProgress then return end -- durante a vicious não entra token na fila
+    if viciousInProgress then return end
     if not isValidPart(part) then return end
     if center and half and not inArea(part, center, half, halfZ) then return end
-    -- token acima de TOKEN_MAX_ABOVE_Y studs do eixo Y do campo/bugrun não é coletado: ignora
     if center and not tokenInReach(part, center.Y) then return end
     if isVisited(part) then return end
     if inQueue(part) then return end
@@ -1371,7 +1356,6 @@ local function queuePart(part, center, half, onlySpecial, halfZ)
         table.insert(targetQueue, 1, part)
         setStatus("Token Link detected! Top priority in queue.")
     elseif prio == 2 then
-        -- insere logo após os token links (prioridade 2)
         local insertAt = 1
         for i, p in ipairs(targetQueue) do
             if tokenPriority(p) == 1 then
@@ -1425,7 +1409,6 @@ local function pickNearest()
     return best
 end
 
--- escolhe o próximo alvo se ainda não tiver um; retorna true se escolheu agora
 local function selectNextTarget()
     if currentTarget then return false end
     currentTarget = pickNearest()
@@ -1438,8 +1421,6 @@ local function selectNextTarget()
     return false
 end
 
--- (só bugrun) teleporta a APPROACH_DIST studs do alvo, do lado de onde o personagem veio,
--- e segura o movimento por APPROACH_WAIT s, sem passar do deadline
 local function startApproach(target, deadline)
     local hrp = getHRP()
     if not hrp or not isValidPart(target) then return end
@@ -1486,17 +1467,16 @@ end
 local PERIMETER_TOTAL = 2 * (FIELD_W + FIELD_H)
 local perimeterDist = 0
 
--- percorre o contorno do retângulo (100 x 80)
 local function perimeterPoint(dist)
     dist = dist % PERIMETER_TOTAL
     local x, z
-    if dist < FIELD_W then                          -- lado de cima
+    if dist < FIELD_W then
         x, z = -HALF_X + dist, -HALF_Z
-    elseif dist < FIELD_W + FIELD_H then            -- lado direito
+    elseif dist < FIELD_W + FIELD_H then
         x, z = HALF_X, -HALF_Z + (dist - FIELD_W)
-    elseif dist < 2 * FIELD_W + FIELD_H then        -- lado de baixo
+    elseif dist < 2 * FIELD_W + FIELD_H then
         x, z = HALF_X - (dist - FIELD_W - FIELD_H), HALF_Z
-    else                                            -- lado esquerdo
+    else
         x, z = -HALF_X, HALF_Z - (dist - 2 * FIELD_W - FIELD_H)
     end
     return Vector3.new(FIELD_CENTER.X + x, FIELD_CENTER.Y, FIELD_CENTER.Z + z)
@@ -1550,7 +1530,6 @@ local function mapMonstersInRadius(center, radius)
     return list
 end
 
--- farm: ponto dentro do retângulo do CENTRO FIELD, o mais longe possível dos monstros (ideal: >= keepDist)
 local function farmSafePoint(monsters)
     local best, bestScore = nil, -1
     for _ = 1, 60 do
@@ -1599,7 +1578,6 @@ local function runEscape(center, reason, timeLimit)
                 end
             else
                 noMonsterSince = nil
-                -- só a farm foge por teleporte; na bugrun o personagem fica parado até o monstro morrer
                 local point = reason == "farm" and farmSafePoint(monsters) or nil
                 if point then
                     local hrp = getHRP()
@@ -1633,8 +1611,7 @@ local function resetCharacter()
     pcall(function() if char then char:BreakJoints() end end)
 end
 
--- ====== BUBBLES (Workspace.Particles.Bubbles, dentro do CENTRO FIELD) ======
--- retorna a bubble mais próxima do personagem dentro da área do farm (ou nil)
+-- ====== BUBBLES ======
 local function farmBubble()
     local p = particlesFolder()
     local folder = p and p:FindFirstChild("Bubbles")
@@ -1717,7 +1694,6 @@ local function farmField()
 
         processRecheck()
 
-        -- bubble no centro field: para a coleta de token e vai atrás da mais próxima (sem prioridade)
         local bubble = farmBubble()
         local skipMove = false
         if not bubble and updateTokenStay() then
@@ -1767,7 +1743,7 @@ local function farmField()
     tokenStayTarget = nil
 end
 
--- ====== GO TO HIVE (acha a plataforma cujo Circle.SurfaceGui.TextLabel é o nome do player) ======
+-- ====== GO TO HIVE (CORRIGIDO) ======
 local function findMyHive()
     local hp = Workspace:FindFirstChild("HivePlatforms")
     if not hp then return nil end
@@ -1797,10 +1773,41 @@ local function goToHive()
     end
     setStatus("Going back to my Hive (Circle)...")
     moveTo(pos + Vector3.new(0, 3, 0))
-    task.wait(1)
+
+    -- espera o personagem realmente chegar perto do Circle (ou timeout 5s)
+    local arriveStart = os.clock()
+    while autoFarmOn and not scriptDestroyed and (os.clock() - arriveStart) < 5 do
+        local hrp = getHRP()
+        if hrp and distXZ(hrp.Position, pos) <= 5 then break end
+        task.wait(0.1)
+    end
+    task.wait(0.5)
+
     setStatus("Pressing E at the Hive...")
-    pauseIfDead()
-    pressE()
+    if pauseIfDead() then
+        moveTo(pos + Vector3.new(0, 3, 0))
+        task.wait(1)
+    end
+
+    -- tenta E até 3 vezes, checando se a conversão começou
+    local pressed = false
+    for i = 1, 3 do
+        if scriptDestroyed or not autoFarmOn then return end
+        if not isAlive() then
+            pauseIfDead()
+            moveTo(pos + Vector3.new(0, 3, 0))
+            task.wait(1)
+        end
+        pressE()
+        task.wait(0.7)
+        local left = readPollen()
+        if left == 0 then pressed = true; break end
+    end
+
+    if not pressed then
+        setStatus("E não registrou na hive, seguindo mesmo assim...")
+    end
+
     task.wait(0.4)
     setStatus("Converting (waiting for pollen = 0)...")
     local startTime = os.clock()
@@ -1821,16 +1828,26 @@ local function goToHive()
     end
 end
 
--- ====== TOYS: chega 10 studs acima do Circle, espera cair 0.5s e aperta E ======
+-- ====== TOYS: useToy CORRIGIDO ======
 local function useToy(pos)
     moveTo(pos + Vector3.new(0, 10, 0))
-    task.wait(0.5)
-    pauseIfDead()
+    -- espera cair até perto do Circle (ou timeout 3s)
+    local fallStart = os.clock()
+    while autoFarmOn and not scriptDestroyed and (os.clock() - fallStart) < 3 do
+        local hrp = getHRP()
+        if hrp and (hrp.Position - pos).Magnitude <= 5 then break end
+        task.wait(0.1)
+    end
+    task.wait(0.3)
+    if pauseIfDead() then
+        moveTo(pos + Vector3.new(0, 10, 0))
+        task.wait(0.8)
+    end
     pressE()
     task.wait(1)
 end
 
--- ====== TOYS: posição pelo Circle (Workspace.Toys.<nome>.Platform.Circle) ======
+-- ====== TOYS ======
 local function toyPosition(toy)
     local toys = Workspace:FindFirstChild("Toys")
     local obj = toys and toys:FindFirstChild(toy.name)
@@ -1846,7 +1863,6 @@ local function toyReady(key)
     return last == nil or os.time() - last >= toy.cooldown
 end
 
--- todos os tokens dentro do quadrado 15x15 em volta do item, ainda não tentados nesta rodada
 local function tokensInSquare(center, seen)
     local list = {}
     if not collectibles then return list end
@@ -1858,7 +1874,6 @@ local function tokensInSquare(center, seen)
     return list
 end
 
--- coleta ativa: pelo menos burstMin s, para quando não houver mais tokens, no máximo burstMax s
 local function tokenBurst(center)
     setStatus("Token burst: collecting normal tokens in 15x15...")
     local seen = {}
@@ -1904,7 +1919,6 @@ local function doBurstToy(key)
     useToy(pos)
     X.cooldownState[key] = os.time()
     if key == "stockings" or key == "honeyWreath" then
-        -- stockings e honey wreath: só coleta os tokens 10s depois de apertar E
         setStatus(toy.name .. ": waiting 10s after E before collecting tokens...")
         task.wait(X.burstDelay)
     end
@@ -1924,9 +1938,9 @@ local HIVE_POSITIONS = {
     Vector3.new(-37.62, 2.94, 337),
     Vector3.new(-0.87, 2.94, 337),
 }
-local HIVE_SEARCH_WAIT = 1.5   -- tempo parado em cada hive até o nome carregar
-local HIVE_RETRY_WAIT = 5      -- se nenhuma tiver seu nome, tenta de novo depois disso
-local WEALTH_REJOIN_EVERY = 4  -- rejoin a cada 4 coletas do Wealth Clock
+local HIVE_SEARCH_WAIT = 1.5
+local HIVE_RETRY_WAIT = 5
+local WEALTH_REJOIN_EVERY = 4
 local COUNT_FILE = "bss_wealth_count.txt"
 
 local function loadWealthCount()
@@ -1971,7 +1985,6 @@ local function rejoinSameServer()
         TeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, player)
     end)
     if not ok then
-        -- servidor privado/reservado: entra em outro servidor
         pcall(function() TeleportService:Teleport(game.PlaceId, player) end)
     end
 end
@@ -2001,7 +2014,7 @@ local function doWealthClock()
     return true
 end
 
--- ====== GINGERBREAD + ANT PASS (2h cooldown) ======
+-- ====== GINGERBREAD + ANT PASS ======
 local function canGingerbread()
     if not gingerbreadOn then return false end
     if not hasCollectedGingerbread then return true end
@@ -2115,7 +2128,6 @@ local function aliveMonstersInArea(center, half)
     return list
 end
 
--- true se ainda existe algum collectible especial (link/especial) dentro da área de coleta
 local function specialInArea(center, half)
     if not collectibles then return false end
     for _, obj in ipairs(collectibles:GetChildren()) do
@@ -2197,7 +2209,6 @@ local function runBugrunField(data)
     end
     task.wait(0.2)
 
-    -- SÓ coleta Link + Special tokens na bugrun
     queueTokensInArea(bugrunCurrentArea, BUGRUN_COLLECT_HALF, true)
 
     local collectStart = os.clock()
@@ -2219,7 +2230,6 @@ local function runBugrunField(data)
         end
 
         if not skipMove then
-            -- só o primeiro collectible da entrada no bugrun ganha o teleporte + espera
             if selectNextTarget() and approachPending then
                 approachPending = false
                 startApproach(currentTarget, collectStart + BUGRUN_COLLECT_TIME)
@@ -2280,39 +2290,32 @@ local function mainCycle()
         goToHive()
         if scriptDestroyed or not autoFarmOn then break end
 
-        -- Wealth Clock (1h)
         if canWealthClock() then
             doWealthClock()
             if scriptDestroyed or not autoFarmOn then break end
         end
 
-        -- Stockings (1h)
         doBurstToy("stockings")
         if scriptDestroyed or not autoFarmOn then break end
 
-        -- Gingerbread (2h)
         if canGingerbread() then
             doGingerbread()
             if scriptDestroyed or not autoFarmOn then break end
         end
 
-        -- Honey Wreath (30min)
         doBurstToy("honeyWreath")
         if scriptDestroyed or not autoFarmOn then break end
 
-        -- Ant Pass (2h)
         if canAntPass() then
             doAntPass()
             if scriptDestroyed or not autoFarmOn then break end
         end
 
-        -- Bugrun
         if bugrunOn then
             bugrunCycle()
             if scriptDestroyed or not autoFarmOn then break end
         end
 
-        -- rejoin pendente: só depois de terminar o ciclo inteiro (toys + bugrun)
         if rejoinPending then
             rejoinPending = false
             rejoinSameServer()
@@ -2407,7 +2410,7 @@ end)
 refreshButtons()
 setStatus("Ready. Set the Hive and turn on Auto Farm.")
 
--- ====== AUTOEXEC ======
+-- ====== AUTOEXEC (CORRIGIDO) ======
 task.spawn(function()
     repeat task.wait(1) until game:IsLoaded() and player.Character and player:FindFirstChild("PlayerGui")
     task.wait(3)
@@ -2415,14 +2418,27 @@ task.spawn(function()
     local circle = searchMyHive()
     if scriptDestroyed then return end
     if circle then
+        local circlePos = circlePosition(circle)
         local hrp = getHRP()
-        if hrp then
-            -- sobe 10 studs acima do Circle e deixa cair (mesmo jeito do useToy)
-            tweenTo(hrp, CFrame.new(circlePosition(circle) + Vector3.new(0, 10, 0)))
+        if hrp and circlePos then
+            tweenTo(hrp, CFrame.new(circlePos + Vector3.new(0, 10, 0)))
             hrp.AssemblyLinearVelocity = Vector3.zero
         end
-        task.wait(0.5)
+        -- espera cair até perto do Circle (ou timeout 3s)
+        local fallStart = os.clock()
+        while autoFarmOn ~= false and not scriptDestroyed and (os.clock() - fallStart) < 3 do
+            local h = getHRP()
+            if h and circlePos and (h.Position - circlePos).Magnitude <= 5 then break end
+            task.wait(0.1)
+        end
+        task.wait(0.3)
         pressE()
+        task.wait(0.7)
+        -- se não registrou, tenta mais uma vez
+        if readPollen() ~= 0 then
+            pressE()
+            task.wait(0.5)
+        end
     end
     if scriptDestroyed then return end
     autoFarmOn = true
