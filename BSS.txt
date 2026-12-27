@@ -1,7 +1,6 @@
 -- ============================================
 -- BEE SWARM AUTO-FARM + BUGRUN + HONEY METER
 -- (DARK THEME + DOUBLE SPRINKLER + SPECIAL TOKENS)
--- CORRIGIDO: CLAIM HIVE VIA GUI + INPUT HÍBRIDO
 -- ============================================
 
 local Players = game:GetService("Players")
@@ -134,6 +133,7 @@ local accumulatedRotation = 0
 local viciousOn = true
 local viciousInProgress = false
 local cycleRunning = false
+local lookDownActive = false
 
 -- ====== DEATH / PAUSE ======
 local dead = false
@@ -507,28 +507,20 @@ local function refreshButtons()
     local function label(name, on)
         return name .. "  ·  " .. (on and "ON" or "OFF")
     end
-
     btnFarm.Text = label("AUTO FARM", autoFarmOn)
     setButtonColor(btnFarm, autoFarmOn and COLOR_GREEN or COLOR_RED)
-
     btnBugrun.Text = label("BUGRUN", bugrunOn)
     setButtonColor(btnBugrun, bugrunOn and COLOR_BLUE or COLOR_GRAY)
-
     btnVicious.Text = label("VICIOUS", viciousOn)
     setButtonColor(btnVicious, viciousOn and COLOR_PURPLE or COLOR_GRAY)
-
     btnWealth.Text = label("WEALTH", wealthClockOn)
     setButtonColor(btnWealth, wealthClockOn and COLOR_ORANGE or COLOR_GRAY)
-
     btnGingerbread.Text = label("GINGERBREAD", gingerbreadOn)
     setButtonColor(btnGingerbread, gingerbreadOn and COLOR_PINK or COLOR_GRAY)
-
     btnAntPass.Text = label("ANT PASS", antPassOn)
     setButtonColor(btnAntPass, antPassOn and COLOR_GREEN or COLOR_GRAY)
-
     btnStockings.Text = label("STOCKINGS", X.enabled.stockings)
     setButtonColor(btnStockings, X.enabled.stockings and COLOR_PINK or COLOR_GRAY)
-
     btnHoney.Text = label("HONEY WREATH", X.enabled.honeyWreath)
     setButtonColor(btnHoney, X.enabled.honeyWreath and COLOR_PINK or COLOR_GRAY)
 end
@@ -1120,48 +1112,8 @@ local function moveTo(destination)
     return true
 end
 
--- ====== INPUT HÍBRIDO ======
-local function hasKeypress()
-    return type(keypress) == "function" and type(keyrelease) == "function"
-end
-
-local function hasFirePrompt()
-    return type(fireproximityprompt) == "function"
-end
-
-local function fireNearestPrompt(maxDist)
-    if not hasFirePrompt() then return false end
-    local hrp = getHRP()
-    if not hrp then return false end
-    maxDist = maxDist or 12
-    local bestPrompt, bestDist = nil, math.huge
-    for _, d in ipairs(Workspace:GetDescendants()) do
-        if d:IsA("ProximityPrompt") and d.Enabled then
-            local parent = d.Parent
-            if parent and parent:IsA("BasePart") then
-                local dist = (parent.Position - hrp.Position).Magnitude
-                if dist <= maxDist and dist < bestDist then
-                    bestPrompt, bestDist = d, dist
-                end
-            end
-        end
-    end
-    if bestPrompt then
-        pcall(function() fireproximityprompt(bestPrompt) end)
-        return true
-    end
-    return false
-end
-
+-- ====== INPUT (VIM, igual ao antigo) ======
 local function pressKey(key)
-    if hasKeypress() then
-        local ok = pcall(function()
-            keypress(key)
-            task.wait(0.15)
-            keyrelease(key)
-        end)
-        if ok then return true end
-    end
     local ok, err = pcall(function()
         VirtualInputManager:SendKeyEvent(true, key, false, game)
     end)
@@ -1170,7 +1122,6 @@ local function pressKey(key)
     pcall(function()
         VirtualInputManager:SendKeyEvent(false, key, false, game)
     end)
-    return ok
 end
 
 local function press1()
@@ -1179,113 +1130,12 @@ local function press1()
     return true
 end
 
-local function pressE(maxDist)
+local function pressE()
     if scriptDestroyed or not isAlive() then return false end
     if not getHRP() then return false end
-    if fireNearestPrompt(maxDist or 12) then return true end
     pressKey(Enum.KeyCode.E)
     return true
 end
-
--- ====== CLAIM HIVE VIA GUI (NOVO) ======
-local function findClaimButton()
-    local pg = player:FindFirstChild("PlayerGui")
-    if not pg then return nil end
-    -- procura em todos os ScreenGuis por ActivateButton ou TextBox com "Claim Hive"
-    for _, sg in ipairs(pg:GetChildren()) do
-        if sg:IsA("ScreenGui") then
-            local ab = sg:FindFirstChild("ActivateButton")
-            if ab then
-                -- se o próprio ActivateButton for botão
-                if ab:IsA("GuiButton") then return ab end
-                -- procura TextBox/Botão dentro
-                for _, d in ipairs(ab:GetDescendants()) do
-                    if d:IsA("GuiButton") then return d end
-                end
-            end
-        end
-    end
-    -- fallback: procura qualquer TextBox/Botão com texto "Claim Hive"
-    for _, sg in ipairs(pg:GetChildren()) do
-        if sg:IsA("ScreenGui") then
-            for _, d in ipairs(sg:GetDescendants()) do
-                if (d:IsA("TextButton") or d:IsA("TextBox") or d:IsA("ImageButton")) then
-                    local ok, t = pcall(function() return d.Text end)
-                    if ok and typeof(t) == "string" and t:lower():find("claim hive", 1, true) then
-                        return d
-                    end
-                end
-            end
-        end
-    end
-    return nil
-end
-
-local function claimHiveViaGUI()
-    local btn = findClaimButton()
-    if not btn then return false, "botão Claim Hive não encontrado" end
-
-    -- 1) tenta disparar MouseButton1Click se for GuiButton
-    if btn:IsA("GuiButton") then
-        local ok = pcall(function()
-            btn.MouseButton1Click:Fire()
-        end)
-        if ok then return true, "MouseButton1Click:Fire()" end
-    end
-
-    -- 2) se for TextBox, simula foco + enter
-    if btn:IsA("TextBox") then
-        pcall(function()
-            btn:CaptureFocus()
-            btn.Text = "Claim Hive"
-            task.wait(0.1)
-            btn:ReleaseFocus(true)
-        end)
-        -- também tenta o evento FocusLost
-        pcall(function()
-            btn.FocusLost:Fire(true)
-        end)
-        return true, "TextBox focus + FocusLost"
-    end
-
-    -- 3) fallback: tenta clicar via VirtualInputManager nas coordenadas do botão
-    local ok, ap, as = pcall(function()
-        return btn.AbsolutePosition, btn.AbsoluteSize
-    end)
-    if ok and ap and as then
-        local cx = ap.X + as.X / 2
-        local cy = ap.Y + as.Y / 2
-        pcall(function()
-            VirtualInputManager:SendMouseButtonEvent(cx, cy, 0, true, game, 0)
-            task.wait(0.1)
-            VirtualInputManager:SendMouseButtonEvent(cx, cy, 0, false, game, 0)
-        end)
-        return true, "clique virtual em (" .. math.floor(cx) .. "," .. math.floor(cy) .. ")"
-    end
-
-    return false, "não foi possível acionar o botão"
-end
-
--- ====== TESTE DE INPUT ======
-task.spawn(function()
-    task.wait(2)
-    print("[BSS] keypress:", type(keypress), "| keyrelease:", type(keyrelease),
-          "| fireproximityprompt:", type(fireproximityprompt))
-    local ok, err = pcall(function()
-        VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.E, false, game)
-        VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.E, false, game)
-    end)
-    if not ok then
-        warn("[BSS] VirtualInputManager.SendKeyEvent BLOQUEADO:", err)
-        setStatus("AVISO: SendKeyEvent bloqueado! Usando keypress/fireproximityprompt/GUI.")
-    elseif hasKeypress() then
-        setStatus("Input OK: usando keypress nativo do executor.")
-    elseif hasFirePrompt() then
-        setStatus("Input OK: usando fireproximityprompt.")
-    else
-        setStatus("Input: só SendKeyEvent disponível (pode falhar em prompt).")
-    end
-end)
 
 -- ====== DOUBLE SPRINKLER ======
 local function placeDoubleSprinkler()
@@ -1698,8 +1548,32 @@ local function farmBubble()
     return best
 end
 
+-- ====== CAMERA OLHANDO PRA BAIXO NO FARM ======
+local RunService = game:GetService("RunService")
+RunService.RenderStepped:Connect(function()
+    if not lookDownActive or scriptDestroyed then return end
+    local cam = Workspace.CurrentCamera
+    local hrp = getHRP()
+    if cam and hrp then
+        if cam.CameraType ~= Enum.CameraType.Scriptable then
+            cam.CameraType = Enum.CameraType.Scriptable
+        end
+        cam.CFrame = CFrame.new(hrp.Position + Vector3.new(0, 12, 0))
+            * CFrame.Angles(-math.pi / 2, 0, 0)
+    end
+end)
+
+local function setLookDown(on)
+    lookDownActive = on
+    if not on then
+        local cam = Workspace.CurrentCamera
+        if cam then cam.CameraType = Enum.CameraType.Custom end
+    end
+end
+
 -- ====== FARM AT THE CENTER ======
 local function farmField()
+    setLookDown(true)
     bugrunInProgress = false
     recheckList = {}
     perimeterDist = 0
@@ -1803,13 +1677,14 @@ local function farmField()
     end
 
     clickOn = false
+    setLookDown(false)
     visited = {}
     targetQueue = {}
     currentTarget = nil
     tokenStayTarget = nil
 end
 
--- ====== GO TO HIVE (CORRIGIDO: CLAIM VIA GUI) ======
+-- ====== GO TO HIVE (ANTIGO: vai pro Circle, espera cair, aperta E via VIM) ======
 local function findMyHive()
     local hp = Workspace:FindFirstChild("HivePlatforms")
     if not hp then return nil end
@@ -1838,50 +1713,26 @@ local function goToHive()
         return
     end
     setStatus("Going back to my Hive (Circle)...")
+    -- igual ao antigo: vai pra 3 studs acima do Circle (tween cai no lugar)
     moveTo(pos + Vector3.new(0, 3, 0))
 
-    -- espera chegar perto
-    local arriveStart = os.clock()
-    while autoFarmOn and not scriptDestroyed and (os.clock() - arriveStart) < 5 do
+    -- espera o personagem assentar perto do Circle (caiu dos 3 studs) - até 3s
+    local fallStart = os.clock()
+    while autoFarmOn and not scriptDestroyed and (os.clock() - fallStart) < 3 do
         local hrp = getHRP()
-        if hrp and distXZ(hrp.Position, pos) <= 6 then break end
+        if hrp and (hrp.Position - pos).Magnitude <= 5 then break end
         task.wait(0.1)
     end
     task.wait(0.4)
 
-    setStatus("Claiming hive via GUI button...")
-    local ok, how = claimHiveViaGUI()
-    if ok then
-        setStatus("Claimed via GUI (" .. how .. "). Waiting conversion...")
+    setStatus("Pressing E at the Hive...")
+    if pauseIfDead() then
+        moveTo(pos + Vector3.new(0, 3, 0))
         task.wait(1)
-    else
-        setStatus("GUI claim falhou (" .. tostring(how) .. "), tentando E/prompt...")
-        pressE(15)
-        task.wait(0.8)
     end
-
-    -- checa se a conversão começou; se não, tenta mais 2x
-    local pressed = false
-    for i = 1, 3 do
-        if scriptDestroyed or not autoFarmOn then return end
-        local left = readPollen()
-        if left == 0 then pressed = true; break end
-        if not isAlive() then
-            pauseIfDead()
-            moveTo(pos + Vector3.new(0, 3, 0))
-            task.wait(1)
-        end
-        -- re-tenta claim via GUI
-        local ok2 = claimHiveViaGUI()
-        if not ok2 then pressE(15) end
-        task.wait(0.8)
-    end
-
-    if not pressed then
-        setStatus("Claim não registrou, seguindo mesmo assim...")
-    end
-
+    pressE()
     task.wait(0.4)
+
     setStatus("Converting (waiting for pollen = 0)...")
     local startTime = os.clock()
     local timeout = 240
@@ -1901,25 +1752,15 @@ local function goToHive()
     end
 end
 
--- ====== TOYS: useToy CORRIGIDO ======
+-- ====== TOYS ======
 local function useToy(pos)
     moveTo(pos + Vector3.new(0, 10, 0))
-    local fallStart = os.clock()
-    while autoFarmOn and not scriptDestroyed and (os.clock() - fallStart) < 3 do
-        local hrp = getHRP()
-        if hrp and (hrp.Position - pos).Magnitude <= 6 then break end
-        task.wait(0.1)
-    end
-    task.wait(0.3)
-    if pauseIfDead() then
-        moveTo(pos + Vector3.new(0, 10, 0))
-        task.wait(0.8)
-    end
-    pressE(12)
+    task.wait(0.5)
+    pauseIfDead()
+    pressE()
     task.wait(1)
 end
 
--- ====== TOYS ======
 local function toyPosition(toy)
     local toys = Workspace:FindFirstChild("Toys")
     local obj = toys and toys:FindFirstChild(toy.name)
@@ -2027,6 +1868,38 @@ end
 local wealthCollectCount = loadWealthCount()
 local rejoinPending = false
 
+local function findUnclaimedHive()
+    local hp = Workspace:FindFirstChild("HivePlatforms")
+    if not hp then return nil end
+    local names = {}
+    for _, p in ipairs(Players:GetPlayers()) do names[p.Name] = true end
+    for _, plat in ipairs(hp:GetChildren()) do
+        local circle = plat:FindFirstChild("Circle")
+        local sg = circle and circle:FindFirstChild("SurfaceGui")
+        local lbl = sg and sg:FindFirstChild("TextLabel")
+        if lbl and not names[lbl.Text] then return circle end
+    end
+    return nil
+end
+
+local function claimHive(circle)
+    local circlePos = circlePosition(circle)
+    if not circlePos then return false end
+    moveTo(circlePos + Vector3.new(0, 3, 0))
+    local t0 = os.clock()
+    while not scriptDestroyed and os.clock() - t0 < 3 do
+        local h = getHRP()
+        if h and (h.Position - circlePos).Magnitude <= 5 then break end
+        task.wait(0.1)
+    end
+    task.wait(0.4)
+    for _ = 1, 3 do
+        pressE()
+        task.wait(0.7)
+    end
+    return findMyHive() ~= nil
+end
+
 local function searchMyHive()
     while not scriptDestroyed do
         for i, pos in ipairs(HIVE_POSITIONS) do
@@ -2039,6 +1912,13 @@ local function searchMyHive()
             end
             task.wait(HIVE_SEARCH_WAIT)
             local circle = findMyHive()
+            if not circle then
+                local free = findUnclaimedHive()
+                if free then
+                    setStatus("Hive vazia achada, indo pegar...")
+                    if claimHive(free) then circle = findMyHive() end
+                end
+            end
             if circle then
                 setStatus("Hive encontrada: " .. i)
                 return circle
@@ -2456,47 +2336,24 @@ end)
 refreshButtons()
 setStatus("Ready. Set the Hive and turn on Auto Farm.")
 
--- ====== AUTOEXEC (COM DELAY + CLAIM VIA GUI) ======
+-- ====== AUTOEXEC (ANTIGO: acha hive, sobe 10 studs acima do Circle, cai e aperta E via VIM) ======
 task.spawn(function()
     repeat task.wait(1) until game:IsLoaded() and player.Character and player:FindFirstChild("PlayerGui")
     task.wait(START_DELAY)
-
     if scriptDestroyed then return end
     local circle = searchMyHive()
     if scriptDestroyed then return end
-
     if circle then
         local circlePos = circlePosition(circle)
         local hrp = getHRP()
         if hrp and circlePos then
+            -- sobe 10 studs acima do Circle e deixa cair (mesmo jeito do useToy)
             tweenTo(hrp, CFrame.new(circlePos + Vector3.new(0, 10, 0)))
             hrp.AssemblyLinearVelocity = Vector3.zero
         end
-        local fallStart = os.clock()
-        while autoFarmOn ~= false and not scriptDestroyed and (os.clock() - fallStart) < 3 do
-            local h = getHRP()
-            if h and circlePos and (h.Position - circlePos).Magnitude <= 6 then break end
-            task.wait(0.1)
-        end
-        task.wait(0.3)
-
-        -- tenta claim via GUI primeiro
-        local ok, how = claimHiveViaGUI()
-        if ok then
-            setStatus("Autoexec: claimed via GUI (" .. how .. ")")
-        else
-            setStatus("Autoexec: GUI claim falhou, tentando E/prompt...")
-            pressE(15)
-        end
-        task.wait(0.8)
-
-        if readPollen() ~= 0 then
-            local ok2 = claimHiveViaGUI()
-            if not ok2 then pressE(15) end
-            task.wait(0.5)
-        end
+        task.wait(0.5)
+        pressE()
     end
-
     if scriptDestroyed then return end
     autoFarmOn = true
     cycleRunning = true
