@@ -1,9 +1,9 @@
 -- ============================================
 -- BEE SWARM AUTO-FARM + BUGRUN + HONEY METER
 -- (DARK THEME + DOUBLE SPRINKLER + SPECIAL TOKENS)
+-- CORRIGIDO: CLAIM HIVE VIA GUI + INPUT HÍBRIDO
 -- ============================================
-repeat task.wait(1) until game:IsLoaded()
-task.wait(10)
+
 local Players = game:GetService("Players")
 local VirtualInputManager = game:GetService("VirtualInputManager")
 local UserInputService = game:GetService("UserInputService")
@@ -11,6 +11,9 @@ local Workspace = game:GetService("Workspace")
 local TweenService = game:GetService("TweenService")
 
 local player = Players.LocalPlayer
+
+-- ====== DELAY INICIAL ======
+local START_DELAY = 10 -- segundos após o jogo carregar (ajuste aqui)
 
 -- ====== MOVIMENTO ======
 local SPIN_INTERVAL = 5
@@ -41,7 +44,7 @@ local GINGERBREAD_POS = Vector3.new(-202.49, 2.62, 95.63)
 local ANT_PASS_POS     = Vector3.new(128.54, 29.46, 493.82)
 local SPECIAL_ITEM_COOLDOWN = 7200
 
--- ====== TOYS / VICIOUS (config) ======
+-- ====== TOYS / VICIOUS ======
 local X = {
     toys = {
         wealth      = { name = "Wealth Clock",            cooldown = 3600, fallback = WEALTH_CLOCK_POS },
@@ -192,28 +195,17 @@ local noclipConnection = nil
 local function applyNoclip(char)
     if not char then return end
     if noclipConnection then noclipConnection:Disconnect() end
-
     local function setNoclip(part)
         if part:IsA("BasePart") then part.CanCollide = false end
     end
-
-    for _, part in ipairs(char:GetDescendants()) do
-        setNoclip(part)
-    end
-
+    for _, part in ipairs(char:GetDescendants()) do setNoclip(part) end
     noclipConnection = char.DescendantAdded:Connect(function(part)
-        if noclipOn then
-            task.wait()
-            setNoclip(part)
-        end
+        if noclipOn then task.wait(); setNoclip(part) end
     end)
-
     task.spawn(function()
         while noclipOn and not scriptDestroyed and char.Parent do
             for _, part in ipairs(char:GetDescendants()) do
-                if part:IsA("BasePart") and part.CanCollide then
-                    part.CanCollide = false
-                end
+                if part:IsA("BasePart") and part.CanCollide then part.CanCollide = false end
             end
             task.wait(0.1)
         end
@@ -222,10 +214,7 @@ end
 
 local function disableNoclip()
     noclipOn = false
-    if noclipConnection then
-        noclipConnection:Disconnect()
-        noclipConnection = nil
-    end
+    if noclipConnection then noclipConnection:Disconnect(); noclipConnection = nil end
 end
 
 local noclipPending = false
@@ -251,7 +240,7 @@ if player.Character then
 end
 
 -- ============================================
--- ====== GUI (DARK THEME - MAIOR) ======
+-- ====== GUI (DARK THEME) ======
 -- ============================================
 
 local screenGui = Instance.new("ScreenGui")
@@ -274,9 +263,8 @@ local COLOR_BLUE     = Color3.fromRGB(58, 130, 220)
 local COLOR_PURPLE   = Color3.fromRGB(140, 85, 210)
 local COLOR_GRAY     = Color3.fromRGB(64, 70, 88)
 local COLOR_WHITE    = Color3.fromRGB(255, 255, 255)
-
-local COLOR_PINK    = Color3.fromRGB(255, 150, 200)
-local COLOR_ORANGE  = Color3.fromRGB(245, 135, 40)
+local COLOR_PINK     = Color3.fromRGB(255, 150, 200)
+local COLOR_ORANGE   = Color3.fromRGB(245, 135, 40)
 
 local FRAME_W, FRAME_H, TITLE_H = 300, 306, 36
 local PAD = 10
@@ -452,14 +440,8 @@ local function createButton(text, col, row, parent, full)
     textSize.Parent = btn
 
     baseColors[btn] = COLOR_GRAY
-    btn.MouseEnter:Connect(function()
-        hovered[btn] = true
-        refreshButtonColor(btn)
-    end)
-    btn.MouseLeave:Connect(function()
-        hovered[btn] = false
-        refreshButtonColor(btn)
-    end)
+    btn.MouseEnter:Connect(function() hovered[btn] = true; refreshButtonColor(btn) end)
+    btn.MouseLeave:Connect(function() hovered[btn] = false; refreshButtonColor(btn) end)
     return btn
 end
 
@@ -840,9 +822,7 @@ end
 local function pickFreePoint(center, disks)
     for _ = 1, 20 do
         local p = randomPointInCircle(center, VICIOUS_BATTLE_RADIUS)
-        if not pointInDisks(p, disks) then
-            return p
-        end
+        if not pointInDisks(p, disks) then return p end
     end
     return nil
 end
@@ -918,9 +898,7 @@ local function safePointNear(center, groundY)
         local x = center.X + (math.random() * 2 - 1) * X.teleHalf
         local z = center.Z + (math.random() * 2 - 1) * X.teleHalf
         local safe = not pointInDisks(Vector3.new(x, 0, z), disks)
-        if safe and pointInRecentWarningDisk(x, z, 0) then
-            safe = false
-        end
+        if safe and pointInRecentWarningDisk(x, z, 0) then safe = false end
         if safe then return Vector3.new(x, (groundY or center.Y) + X.heightAbove, z) end
     end
     return nil
@@ -954,9 +932,7 @@ local function viciousBattle(groundY)
                 local tp = tok.Position
                 local cand = Vector3.new(tp.X, (groundY or tp.Y) + X.heightAbove, tp.Z)
                 warningDisks()
-                if not pointInDisks(cand, activeBlockDisks()) then
-                    point = cand
-                end
+                if not pointInDisks(cand, activeBlockDisks()) then point = cand end
             end
 
             if not point then
@@ -1006,10 +982,7 @@ task.spawn(function()
                 local groundY = pos and pos.Y or (hrp and hrp.Position.Y)
                 local appeared = false
                 while viciousOn and autoFarmOn and not scriptDestroyed do
-                    if #viciousThorns() > 0 then
-                        appeared = true
-                        break
-                    end
+                    if #viciousThorns() > 0 then appeared = true; break end
                     task.wait(1)
                 end
 
@@ -1101,34 +1074,21 @@ local function formatNumber(n)
     return tostring(math.floor(n))
 end
 
-local function formatTime(sec)
-    sec = math.floor(sec)
-    local h = math.floor(sec / 3600)
-    local m = math.floor((sec % 3600) / 60)
-    local s = sec % 60
-    return string.format("%02d:%02d:%02d", h, m, s)
-end
-
 task.spawn(function()
     while not scriptDestroyed do
         local honey, honeyDebug = readHoney()
         if honey then
             local now = os.clock()
             honeyStartTime = honeyStartTime or now
-
             if lastHoney and honey > lastHoney then
                 table.insert(honeyGains, { t = now, gain = honey - lastHoney })
             end
             lastHoney = honey
-
             while #honeyGains > 0 and (now - honeyGains[1].t) > HONEY_WINDOW_SEC do
                 table.remove(honeyGains, 1)
             end
             local total = 0
-            for _, g in ipairs(honeyGains) do
-                total += g.gain
-            end
-
+            for _, g in ipairs(honeyGains) do total += g.gain end
             honeyRateLabel.Text = formatNumber(total)
             if now - honeyStartTime >= HONEY_WINDOW_SEC then
                 honeyTimeLabel.Text = "Last 60 min"
@@ -1160,8 +1120,48 @@ local function moveTo(destination)
     return true
 end
 
--- ====== INPUT (CORRIGIDO) ======
+-- ====== INPUT HÍBRIDO ======
+local function hasKeypress()
+    return type(keypress) == "function" and type(keyrelease) == "function"
+end
+
+local function hasFirePrompt()
+    return type(fireproximityprompt) == "function"
+end
+
+local function fireNearestPrompt(maxDist)
+    if not hasFirePrompt() then return false end
+    local hrp = getHRP()
+    if not hrp then return false end
+    maxDist = maxDist or 12
+    local bestPrompt, bestDist = nil, math.huge
+    for _, d in ipairs(Workspace:GetDescendants()) do
+        if d:IsA("ProximityPrompt") and d.Enabled then
+            local parent = d.Parent
+            if parent and parent:IsA("BasePart") then
+                local dist = (parent.Position - hrp.Position).Magnitude
+                if dist <= maxDist and dist < bestDist then
+                    bestPrompt, bestDist = d, dist
+                end
+            end
+        end
+    end
+    if bestPrompt then
+        pcall(function() fireproximityprompt(bestPrompt) end)
+        return true
+    end
+    return false
+end
+
 local function pressKey(key)
+    if hasKeypress() then
+        local ok = pcall(function()
+            keypress(key)
+            task.wait(0.15)
+            keyrelease(key)
+        end)
+        if ok then return true end
+    end
     local ok, err = pcall(function()
         VirtualInputManager:SendKeyEvent(true, key, false, game)
     end)
@@ -1170,6 +1170,7 @@ local function pressKey(key)
     pcall(function()
         VirtualInputManager:SendKeyEvent(false, key, false, game)
     end)
+    return ok
 end
 
 local function press1()
@@ -1178,23 +1179,111 @@ local function press1()
     return true
 end
 
-local function pressE()
+local function pressE(maxDist)
     if scriptDestroyed or not isAlive() then return false end
     if not getHRP() then return false end
+    if fireNearestPrompt(maxDist or 12) then return true end
     pressKey(Enum.KeyCode.E)
     return true
+end
+
+-- ====== CLAIM HIVE VIA GUI (NOVO) ======
+local function findClaimButton()
+    local pg = player:FindFirstChild("PlayerGui")
+    if not pg then return nil end
+    -- procura em todos os ScreenGuis por ActivateButton ou TextBox com "Claim Hive"
+    for _, sg in ipairs(pg:GetChildren()) do
+        if sg:IsA("ScreenGui") then
+            local ab = sg:FindFirstChild("ActivateButton")
+            if ab then
+                -- se o próprio ActivateButton for botão
+                if ab:IsA("GuiButton") then return ab end
+                -- procura TextBox/Botão dentro
+                for _, d in ipairs(ab:GetDescendants()) do
+                    if d:IsA("GuiButton") then return d end
+                end
+            end
+        end
+    end
+    -- fallback: procura qualquer TextBox/Botão com texto "Claim Hive"
+    for _, sg in ipairs(pg:GetChildren()) do
+        if sg:IsA("ScreenGui") then
+            for _, d in ipairs(sg:GetDescendants()) do
+                if (d:IsA("TextButton") or d:IsA("TextBox") or d:IsA("ImageButton")) then
+                    local ok, t = pcall(function() return d.Text end)
+                    if ok and typeof(t) == "string" and t:lower():find("claim hive", 1, true) then
+                        return d
+                    end
+                end
+            end
+        end
+    end
+    return nil
+end
+
+local function claimHiveViaGUI()
+    local btn = findClaimButton()
+    if not btn then return false, "botão Claim Hive não encontrado" end
+
+    -- 1) tenta disparar MouseButton1Click se for GuiButton
+    if btn:IsA("GuiButton") then
+        local ok = pcall(function()
+            btn.MouseButton1Click:Fire()
+        end)
+        if ok then return true, "MouseButton1Click:Fire()" end
+    end
+
+    -- 2) se for TextBox, simula foco + enter
+    if btn:IsA("TextBox") then
+        pcall(function()
+            btn:CaptureFocus()
+            btn.Text = "Claim Hive"
+            task.wait(0.1)
+            btn:ReleaseFocus(true)
+        end)
+        -- também tenta o evento FocusLost
+        pcall(function()
+            btn.FocusLost:Fire(true)
+        end)
+        return true, "TextBox focus + FocusLost"
+    end
+
+    -- 3) fallback: tenta clicar via VirtualInputManager nas coordenadas do botão
+    local ok, ap, as = pcall(function()
+        return btn.AbsolutePosition, btn.AbsoluteSize
+    end)
+    if ok and ap and as then
+        local cx = ap.X + as.X / 2
+        local cy = ap.Y + as.Y / 2
+        pcall(function()
+            VirtualInputManager:SendMouseButtonEvent(cx, cy, 0, true, game, 0)
+            task.wait(0.1)
+            VirtualInputManager:SendMouseButtonEvent(cx, cy, 0, false, game, 0)
+        end)
+        return true, "clique virtual em (" .. math.floor(cx) .. "," .. math.floor(cy) .. ")"
+    end
+
+    return false, "não foi possível acionar o botão"
 end
 
 -- ====== TESTE DE INPUT ======
 task.spawn(function()
     task.wait(2)
+    print("[BSS] keypress:", type(keypress), "| keyrelease:", type(keyrelease),
+          "| fireproximityprompt:", type(fireproximityprompt))
     local ok, err = pcall(function()
         VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.E, false, game)
         VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.E, false, game)
     end)
     if not ok then
         warn("[BSS] VirtualInputManager.SendKeyEvent BLOQUEADO:", err)
-        setStatus("AVISO: SendKeyEvent bloqueado! E/1 não vão funcionar.")
+        setStatus("AVISO: SendKeyEvent bloqueado! Usando keypress/fireproximityprompt/GUI.")
+    elseif hasKeypress() then
+        setStatus("Input OK: usando keypress nativo do executor.")
+    elseif hasFirePrompt() then
+        setStatus("Input OK: usando fireproximityprompt.")
+    else
+        setStatus("Input: só SendKeyEvent disponível (pode falhar em prompt).")
     end
 end)
 
@@ -1304,9 +1393,7 @@ end
 local function isTokenLink(part)
     if not isValidPart(part) then return false end
     local front = part:FindFirstChild("FrontDecal", true)
-    if not front then
-        front = part:FindFirstChild("BackDecal", true)
-    end
+    if not front then front = part:FindFirstChild("BackDecal", true) end
     if not front then return false end
     local ok, tex = pcall(function() return front.Texture end)
     if not ok or not tex then return false end
@@ -1348,9 +1435,7 @@ local function queuePart(part, center, half, onlySpecial, halfZ)
     if inQueue(part) then return end
     if #targetQueue >= 20 then return end
 
-    if onlySpecial and not bugrunCanCollect(part) then
-        return
-    end
+    if onlySpecial and not bugrunCanCollect(part) then return end
 
     local prio = tokenPriority(part)
     if prio == 1 then
@@ -1359,11 +1444,7 @@ local function queuePart(part, center, half, onlySpecial, halfZ)
     elseif prio == 2 then
         local insertAt = 1
         for i, p in ipairs(targetQueue) do
-            if tokenPriority(p) == 1 then
-                insertAt = i + 1
-            else
-                break
-            end
+            if tokenPriority(p) == 1 then insertAt = i + 1 else break end
         end
         table.insert(targetQueue, insertAt, part)
         setStatus("Special token detected! High priority in queue.")
@@ -1400,9 +1481,7 @@ local function pickNearest()
     local best, bestDist = nil, math.huge
     for _, part in ipairs(targetQueue) do
         if not isVisited(part) then
-            if isTokenLink(part) then
-                return part
-            end
+            if isTokenLink(part) then return part end
             local d = distanceXZTo(part)
             if d < bestDist then bestDist = d; best = part end
         end
@@ -1454,9 +1533,7 @@ end
 
 local function updateTokenStay()
     if tokenStayTarget then
-        if os.clock() < tokenStayUntil then
-            return true
-        end
+        if os.clock() < tokenStayUntil then return true end
         markCollected(tokenStayTarget)
         if tokenStayTarget == currentTarget then currentTarget = nil end
         tokenStayTarget = nil
@@ -1506,7 +1583,6 @@ local function mapMonstersInRadius(center, radius)
     local monsters = Workspace:FindFirstChild("Monsters")
     local list = {}
     if not monsters then return list end
-
     for _, obj in ipairs(monsters:GetDescendants()) do
         if obj:IsA("BasePart") and obj.Parent ~= nil then
             local p = obj.Position
@@ -1514,17 +1590,13 @@ local function mapMonstersInRadius(center, radius)
             local dist = math.sqrt(dx * dx + dz * dz)
             if dist <= radius then
                 local model = obj
-                while model and model.Parent ~= monsters do
-                    model = model.Parent
-                end
+                while model and model.Parent ~= monsters do model = model.Parent end
                 local alive = true
                 if model and model:IsA("Model") then
                     local hum = model:FindFirstChildOfClass("Humanoid")
                     if hum and hum.Health <= 0 then alive = false end
                 end
-                if alive then
-                    table.insert(list, p)
-                end
+                if alive then table.insert(list, p) end
             end
         end
     end
@@ -1543,12 +1615,8 @@ local function farmSafePoint(monsters)
         end
         if pointInRecentWarningDisk(x, z, 0) then score = -1 end
         local point = Vector3.new(x, FIELD_CENTER.Y, z)
-        if score >= X.keepDist then
-            return point
-        end
-        if score > bestScore then
-            best, bestScore = point, score
-        end
+        if score >= X.keepDist then return point end
+        if score > bestScore then best, bestScore = point, score end
     end
     return best
 end
@@ -1557,7 +1625,6 @@ local function runEscape(center, reason, timeLimit)
     reason = reason or "escape"
     timeLimit = timeLimit or ESCAPE_TIME_LIMIT
     setStatus("Escape: mapping monsters within " .. ESCAPE_DETECT_RADIUS .. " studs...")
-
     local startTime = os.clock()
     local lastTele = 0
     local noMonsterSince = nil
@@ -1697,9 +1764,7 @@ local function farmField()
 
         local bubble = farmBubble()
         local skipMove = false
-        if not bubble and updateTokenStay() then
-            skipMove = true
-        end
+        if not bubble and updateTokenStay() then skipMove = true end
 
         if not skipMove then
             if checkPollen90() then
@@ -1744,7 +1809,7 @@ local function farmField()
     tokenStayTarget = nil
 end
 
--- ====== GO TO HIVE (CORRIGIDO) ======
+-- ====== GO TO HIVE (CORRIGIDO: CLAIM VIA GUI) ======
 local function findMyHive()
     local hp = Workspace:FindFirstChild("HivePlatforms")
     if not hp then return nil end
@@ -1775,38 +1840,45 @@ local function goToHive()
     setStatus("Going back to my Hive (Circle)...")
     moveTo(pos + Vector3.new(0, 3, 0))
 
-    -- espera o personagem realmente chegar perto do Circle (ou timeout 5s)
+    -- espera chegar perto
     local arriveStart = os.clock()
     while autoFarmOn and not scriptDestroyed and (os.clock() - arriveStart) < 5 do
         local hrp = getHRP()
-        if hrp and distXZ(hrp.Position, pos) <= 5 then break end
+        if hrp and distXZ(hrp.Position, pos) <= 6 then break end
         task.wait(0.1)
     end
-    task.wait(0.5)
+    task.wait(0.4)
 
-    setStatus("Pressing E at the Hive...")
-    if pauseIfDead() then
-        moveTo(pos + Vector3.new(0, 3, 0))
+    setStatus("Claiming hive via GUI button...")
+    local ok, how = claimHiveViaGUI()
+    if ok then
+        setStatus("Claimed via GUI (" .. how .. "). Waiting conversion...")
         task.wait(1)
+    else
+        setStatus("GUI claim falhou (" .. tostring(how) .. "), tentando E/prompt...")
+        pressE(15)
+        task.wait(0.8)
     end
 
-    -- tenta E até 3 vezes, checando se a conversão começou
+    -- checa se a conversão começou; se não, tenta mais 2x
     local pressed = false
     for i = 1, 3 do
         if scriptDestroyed or not autoFarmOn then return end
+        local left = readPollen()
+        if left == 0 then pressed = true; break end
         if not isAlive() then
             pauseIfDead()
             moveTo(pos + Vector3.new(0, 3, 0))
             task.wait(1)
         end
-        pressE()
-        task.wait(0.7)
-        local left = readPollen()
-        if left == 0 then pressed = true; break end
+        -- re-tenta claim via GUI
+        local ok2 = claimHiveViaGUI()
+        if not ok2 then pressE(15) end
+        task.wait(0.8)
     end
 
     if not pressed then
-        setStatus("E não registrou na hive, seguindo mesmo assim...")
+        setStatus("Claim não registrou, seguindo mesmo assim...")
     end
 
     task.wait(0.4)
@@ -1832,11 +1904,10 @@ end
 -- ====== TOYS: useToy CORRIGIDO ======
 local function useToy(pos)
     moveTo(pos + Vector3.new(0, 10, 0))
-    -- espera cair até perto do Circle (ou timeout 3s)
     local fallStart = os.clock()
     while autoFarmOn and not scriptDestroyed and (os.clock() - fallStart) < 3 do
         local hrp = getHRP()
-        if hrp and (hrp.Position - pos).Magnitude <= 5 then break end
+        if hrp and (hrp.Position - pos).Magnitude <= 6 then break end
         task.wait(0.1)
     end
     task.wait(0.3)
@@ -1844,7 +1915,7 @@ local function useToy(pos)
         moveTo(pos + Vector3.new(0, 10, 0))
         task.wait(0.8)
     end
-    pressE()
+    pressE(12)
     task.wait(1)
 end
 
@@ -2060,9 +2131,7 @@ end
 
 local function fieldReady(data)
     local last = lastKill[data.name]
-    if not last then
-        return true, "never visited (no value recorded)"
-    end
+    if not last then return true, "never visited (no value recorded)" end
     local elapsed = os.time() - last
     local needed = data.spawnTime + SPAWN_SAFETY
     if elapsed >= needed then
@@ -2075,7 +2144,6 @@ end
 local function monstersInArea(center, half)
     local monsters = Workspace:FindFirstChild("Monsters")
     if not monsters then return {} end
-
     local list = {}
     for _, obj in ipairs(monsters:GetDescendants()) do
         if obj:IsA("BasePart") and obj.Parent ~= nil then
@@ -2097,7 +2165,6 @@ local function isMonsterAlive(monster)
     local monsters = Workspace:FindFirstChild("Monsters")
     if not monsters then return false end
     if not monster:IsDescendantOf(monsters) then return false end
-
     local hum = monster:IsA("Model") and monster:FindFirstChildOfClass("Humanoid")
     if hum and hum.Health <= 0 then return false end
     if monster:IsA("BasePart") then
@@ -2111,9 +2178,7 @@ local function monsterModel(part)
     local monsters = Workspace:FindFirstChild("Monsters")
     if not monsters then return nil end
     local current = part
-    while current and current.Parent ~= monsters do
-        current = current.Parent
-    end
+    while current and current.Parent ~= monsters do current = current.Parent end
     return current
 end
 
@@ -2152,9 +2217,7 @@ local function runBugrunField(data)
     local topHeight = groundHeight + BUGRUN_ENTRY_HEIGHT
 
     local hrpTop = getHRP()
-    if hrpTop then
-        tweenTo(hrpTop, CFrame.new(data.pos.X, topHeight, data.pos.Z))
-    end
+    if hrpTop then tweenTo(hrpTop, CFrame.new(data.pos.X, topHeight, data.pos.Z)) end
     local topStart = os.clock()
     while (os.clock() - topStart) < data.waitTop and autoFarmOn and not scriptDestroyed do
         pauseIfDead()
@@ -2184,7 +2247,6 @@ local function runBugrunField(data)
     clickOn = false
 
     if scriptDestroyed or not autoFarmOn then return false end
-
     if not completed then
         setStatus("Bugrun: tempo de luta esgotou no " .. data.name .. ", saindo sem coletar.")
         lastKill[data.name] = os.time()
@@ -2217,30 +2279,22 @@ local function runBugrunField(data)
     while (os.clock() - collectStart) < BUGRUN_COLLECT_TIME and autoFarmOn and not scriptDestroyed
         and specialInArea(bugrunCurrentArea, BUGRUN_COLLECT_HALF) do
         if pauseIfDead() then collectStart = os.clock() end
-
         if os.clock() - lastCheck >= 0.1 then
             lastCheck = os.clock()
             queueTokensInArea(bugrunCurrentArea, BUGRUN_COLLECT_HALF, true)
         end
-
         processRecheck()
-
         local skipMove = false
-        if updateTokenStay() then
-            skipMove = true
-        end
-
+        if updateTokenStay() then skipMove = true end
         if not skipMove then
             if selectNextTarget() and approachPending then
                 approachPending = false
                 startApproach(currentTarget, collectStart + BUGRUN_COLLECT_TIME)
             end
-
             if os.clock() >= approachUntil then
                 stepMovement(bugrunCurrentArea, BUGRUN_COLLECT_HALF, false)
             end
         end
-
         task.wait(0.03)
     end
 
@@ -2257,11 +2311,9 @@ local function bugrunCycle()
     setStatus("Starting Bugrun cycle...")
     local skipped = 0
     local done = 0
-
     for i, data in ipairs(BUGRUN_FIELDS) do
         if scriptDestroyed or not autoFarmOn then break end
         if not bugrunOn then break end
-
         local ready, reason = fieldReady(data)
         if not ready then
             skipped += 1
@@ -2270,15 +2322,10 @@ local function bugrunCycle()
         else
             setStatus(string.format("Bugrun %d/%d: %s (%s)", i, #BUGRUN_FIELDS, data.name, reason))
             local ok = runBugrunField(data)
-            if ok then
-                done += 1
-            else
-                skipped += 1
-            end
+            if ok then done += 1 else skipped += 1 end
             task.wait(0.5)
         end
     end
-
     setStatus(string.format("Bugrun finished: %d done, %d skipped.", done, skipped))
 end
 
@@ -2380,9 +2427,7 @@ end)
 btnVicious.MouseButton1Click:Connect(function()
     if scriptDestroyed then return end
     viciousOn = not viciousOn
-    if not viciousOn then
-        setStatus("Vicious Bee off.")
-    end
+    if not viciousOn then setStatus("Vicious Bee off.") end
     refreshButtons()
 end)
 
@@ -2411,13 +2456,15 @@ end)
 refreshButtons()
 setStatus("Ready. Set the Hive and turn on Auto Farm.")
 
--- ====== AUTOEXEC (CORRIGIDO) ======
+-- ====== AUTOEXEC (COM DELAY + CLAIM VIA GUI) ======
 task.spawn(function()
     repeat task.wait(1) until game:IsLoaded() and player.Character and player:FindFirstChild("PlayerGui")
-    task.wait(3)
+    task.wait(START_DELAY)
+
     if scriptDestroyed then return end
     local circle = searchMyHive()
     if scriptDestroyed then return end
+
     if circle then
         local circlePos = circlePosition(circle)
         local hrp = getHRP()
@@ -2425,22 +2472,31 @@ task.spawn(function()
             tweenTo(hrp, CFrame.new(circlePos + Vector3.new(0, 10, 0)))
             hrp.AssemblyLinearVelocity = Vector3.zero
         end
-        -- espera cair até perto do Circle (ou timeout 3s)
         local fallStart = os.clock()
         while autoFarmOn ~= false and not scriptDestroyed and (os.clock() - fallStart) < 3 do
             local h = getHRP()
-            if h and circlePos and (h.Position - circlePos).Magnitude <= 5 then break end
+            if h and circlePos and (h.Position - circlePos).Magnitude <= 6 then break end
             task.wait(0.1)
         end
         task.wait(0.3)
-        pressE()
-        task.wait(0.7)
-        -- se não registrou, tenta mais uma vez
+
+        -- tenta claim via GUI primeiro
+        local ok, how = claimHiveViaGUI()
+        if ok then
+            setStatus("Autoexec: claimed via GUI (" .. how .. ")")
+        else
+            setStatus("Autoexec: GUI claim falhou, tentando E/prompt...")
+            pressE(15)
+        end
+        task.wait(0.8)
+
         if readPollen() ~= 0 then
-            pressE()
+            local ok2 = claimHiveViaGUI()
+            if not ok2 then pressE(15) end
             task.wait(0.5)
         end
     end
+
     if scriptDestroyed then return end
     autoFarmOn = true
     cycleRunning = true
