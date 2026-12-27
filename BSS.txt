@@ -50,10 +50,9 @@ local X = {
         gingerbread = { name = "Gingerbread House",       cooldown = 7200, fallback = GINGERBREAD_POS },
         antPass     = { name = "Free Ant Pass Dispenser", cooldown = 7200, fallback = ANT_PASS_POS },
         stockings   = { name = "Stockings",               cooldown = 3600 },
-        honeyWreath = { name = "Honey Bee Wreath",        cooldown = 1800 },
     },
     cooldownState = {},
-    enabled = { stockings = true, honeyWreath = true },
+    enabled = { stockings = true },
     burstDelay = 9,
     burstHalf = 15,
     burstMin = 10,
@@ -134,7 +133,8 @@ local viciousOn = true
 local viciousInProgress = false
 local cycleRunning = false
 local lookDownActive = false
-local LOOKDOWN_HEIGHT = 40 -- altura da câmera em studs (aumenta pra ficar mais alto)
+local cameraUnlock = false
+local LOOKDOWN_HEIGHT = 120 -- altura da câmera em studs (aumenta pra ficar mais alto)
 
 -- ====== DEATH / PAUSE ======
 local dead = false
@@ -453,7 +453,7 @@ local btnWealth      = createButton("WEALTH", 1, 1, content)
 local btnGingerbread = createButton("GINGERBREAD", 0, 2, content)
 local btnAntPass     = createButton("ANT PASS", 1, 2, content)
 local btnStockings   = createButton("STOCKINGS", 0, 3, content)
-local btnHoney       = createButton("HONEY WREATH", 1, 3, content)
+local btnUnlock      = createButton("UNLOCK CAMERA", 1, 3, content)
 local btnBreak       = createButton("BREAK", 0, 4, content, true)
 setButtonColor(btnBreak, COLOR_RED)
 
@@ -522,8 +522,8 @@ local function refreshButtons()
     setButtonColor(btnAntPass, antPassOn and COLOR_GREEN or COLOR_GRAY)
     btnStockings.Text = label("STOCKINGS", X.enabled.stockings)
     setButtonColor(btnStockings, X.enabled.stockings and COLOR_PINK or COLOR_GRAY)
-    btnHoney.Text = label("HONEY WREATH", X.enabled.honeyWreath)
-    setButtonColor(btnHoney, X.enabled.honeyWreath and COLOR_PINK or COLOR_GRAY)
+    btnUnlock.Text = label("UNLOCK CAMERA", cameraUnlock)
+    setButtonColor(btnUnlock, cameraUnlock and COLOR_ORANGE or COLOR_GRAY)
 end
 
 local function getHRP()
@@ -1552,7 +1552,7 @@ end
 -- ====== CAMERA OLHANDO PRA BAIXO NO FARM ======
 local RunService = game:GetService("RunService")
 RunService.RenderStepped:Connect(function()
-    if not lookDownActive or scriptDestroyed then return end
+    if not lookDownActive or cameraUnlock or scriptDestroyed then return end
     local cam = Workspace.CurrentCamera
     local hrp = getHRP()
     if cam and hrp then
@@ -1832,7 +1832,7 @@ local function doBurstToy(key)
     setStatus("Going to the " .. toy.name .. "...")
     useToy(pos)
     X.cooldownState[key] = os.time()
-    if key == "stockings" or key == "honeyWreath" then
+    if key == "stockings" then
         setStatus(toy.name .. ": waiting 10s after E before collecting tokens...")
         task.wait(X.burstDelay)
     end
@@ -2232,9 +2232,6 @@ local function mainCycle()
             if scriptDestroyed or not autoFarmOn then break end
         end
 
-        doBurstToy("honeyWreath")
-        if scriptDestroyed or not autoFarmOn then break end
-
         if canAntPass() then
             doAntPass()
             if scriptDestroyed or not autoFarmOn then break end
@@ -2318,9 +2315,17 @@ btnStockings.MouseButton1Click:Connect(function()
     refreshButtons()
 end)
 
-btnHoney.MouseButton1Click:Connect(function()
+btnUnlock.MouseButton1Click:Connect(function()
     if scriptDestroyed then return end
-    X.enabled.honeyWreath = not X.enabled.honeyWreath
+    cameraUnlock = not cameraUnlock
+    local cam = Workspace.CurrentCamera
+    if cameraUnlock then
+        lookDownActive = false
+        if cam then cam.CameraType = Enum.CameraType.Custom end
+        setStatus("Camera unlocked.")
+    else
+        setStatus("Camera locked again (applies on next field farm).")
+    end
     refreshButtons()
 end)
 
