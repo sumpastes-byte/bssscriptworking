@@ -1915,6 +1915,69 @@ local function doBurstToy(key)
     return true
 end
 
+-- ====== AUTOEXEC: BUSCA DE HIVE + REJOIN ======
+local TeleportService = game:GetService("TeleportService")
+
+local HIVE_POSITIONS = {
+    Vector3.new(-192.00, 2.88, 337),
+    Vector3.new(-154.47, 2.88, 337),
+    Vector3.new(-115.56, 2.94, 337),
+    Vector3.new(-77.32, 2.88, 337),
+    Vector3.new(-37.62, 2.94, 337),
+    Vector3.new(-0.87, 2.94, 337),
+}
+local HIVE_SEARCH_WAIT = 1.5   -- tempo parado em cada hive até o nome carregar
+local HIVE_RETRY_WAIT = 5      -- se nenhuma tiver seu nome, tenta de novo depois disso
+local WEALTH_REJOIN_EVERY = 4  -- rejoin a cada 4 coletas do Wealth Clock
+local COUNT_FILE = "bss_wealth_count.txt"
+
+local function loadWealthCount()
+    local ok, s = pcall(readfile, COUNT_FILE)
+    return ok and tonumber(s) or 0
+end
+
+local function saveWealthCount(n)
+    pcall(writefile, COUNT_FILE, tostring(n))
+end
+
+local wealthCollectCount = loadWealthCount()
+local rejoinPending = false
+
+local function searchMyHive()
+    while not scriptDestroyed do
+        for i, pos in ipairs(HIVE_POSITIONS) do
+            if scriptDestroyed then return nil end
+            setStatus(string.format("Procurando minha hive: %d/%d", i, #HIVE_POSITIONS))
+            local hrp = getHRP()
+            if hrp then
+                tweenTo(hrp, CFrame.new(pos + Vector3.new(0, 4, 0)))
+                hrp.AssemblyLinearVelocity = Vector3.zero
+            end
+            task.wait(HIVE_SEARCH_WAIT)
+            local circle = findMyHive()
+            if circle then
+                setStatus("Hive encontrada: " .. i)
+                return circle
+            end
+        end
+        setStatus("Nenhuma hive com seu nome, tentando de novo...")
+        task.wait(HIVE_RETRY_WAIT)
+    end
+    return nil
+end
+
+local function rejoinSameServer()
+    setStatus("Rejoin: reentrando no mesmo servidor...")
+    task.wait(2)
+    local ok = pcall(function()
+        TeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, player)
+    end)
+    if not ok then
+        -- servidor privado/reservado: entra em outro servidor
+        pcall(function() TeleportService:Teleport(game.PlaceId, player) end)
+    end
+end
+
 -- ====== WEALTH CLOCK ======
 local function canWealthClock()
     if not wealthClockOn then return false end
@@ -1931,7 +1994,12 @@ local function doWealthClock()
     useToy(toyPosition(X.toys.wealth))
     lastWealthCollect = os.time()
     hasCollectedWealth = true
-    setStatus("Wealth Clock collected.")
+    wealthCollectCount += 1
+    saveWealthCount(wealthCollectCount)
+    if wealthCollectCount % WEALTH_REJOIN_EVERY == 0 then
+        rejoinPending = true
+    end
+    setStatus(string.format("Wealth Clock collected (%d no total).", wealthCollectCount))
     return true
 end
 
@@ -2245,6 +2313,13 @@ local function mainCycle()
             bugrunCycle()
             if scriptDestroyed or not autoFarmOn then break end
         end
+
+        -- rejoin pendente: só depois de terminar o ciclo inteiro (toys + bugrun)
+        if rejoinPending then
+            rejoinPending = false
+            rejoinSameServer()
+            break
+        end
     end
     cycleRunning = false
     refreshButtons()
@@ -2333,3 +2408,23 @@ end)
 
 refreshButtons()
 setStatus("Ready. Set the Hive and turn on Auto Farm.")
+
+-- ====== AUTOEXEC ======
+task.spawn(function()
+    repeat task.wait(1) until game:IsLoaded() and player.Character and player:FindFirstChild("PlayerGui")
+    task.wait(3)
+    if scriptDestroyed then return end
+    searchMyHive()
+    if scriptDestroyed then return end
+    autoFarmOn = true
+    cycleRunning = true
+    accumulatedRotation = 0
+    visited = {}
+    targetQueue = {}
+    currentTarget = nil
+    dead = false
+    noclipPending = false
+    refreshButtons()
+    setStatus("Auto Farm on (autoexec).")
+    mainCycle()
+end)
