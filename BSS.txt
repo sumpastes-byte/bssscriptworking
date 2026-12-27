@@ -134,6 +134,7 @@ local viciousOn = true
 local viciousInProgress = false
 local cycleRunning = false
 local lookDownActive = false
+local LOOKDOWN_HEIGHT = 40 -- altura da câmera em studs (aumenta pra ficar mais alto)
 
 -- ====== DEATH / PAUSE ======
 local dead = false
@@ -1558,7 +1559,7 @@ RunService.RenderStepped:Connect(function()
         if cam.CameraType ~= Enum.CameraType.Scriptable then
             cam.CameraType = Enum.CameraType.Scriptable
         end
-        cam.CFrame = CFrame.new(hrp.Position + Vector3.new(0, 12, 0))
+        cam.CFrame = CFrame.new(hrp.Position + Vector3.new(0, LOOKDOWN_HEIGHT, 0))
             * CFrame.Angles(-math.pi / 2, 0, 0)
     end
 end)
