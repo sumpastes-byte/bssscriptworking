@@ -2,7 +2,8 @@
 -- BEE SWARM AUTO-FARM + BUGRUN + HONEY METER
 -- (DARK THEME + DOUBLE SPRINKLER + SPECIAL TOKENS)
 -- ============================================
-
+repeat task.wait(1) until game:IsLoaded()
+task.wait(10)
 local Players = game:GetService("Players")
 local VirtualInputManager = game:GetService("VirtualInputManager")
 local UserInputService = game:GetService("UserInputService")
