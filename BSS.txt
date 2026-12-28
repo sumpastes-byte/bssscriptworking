@@ -1897,7 +1897,7 @@ end
 -- ====== TOYS ======
 local function useToy(pos)
     moveTo(pos + Vector3.new(0, 10, 0))
-    task.wait(0.5)
+    task.wait(1.5)
     pauseIfDead()
     pressE()
     task.wait(1)
