@@ -245,6 +245,9 @@ end
 -- ====== GUI (DARK THEME) ======
 -- ============================================
 
+-- [nome do field] = false quando desativado; padrão é ativado
+local bugrunFieldOn = {}
+
 -- ====== CONFIGURAÇÕES (salvas em arquivo, carregadas no rejoin) ======
 local loadSettings, saveSettings
 do
@@ -291,7 +294,6 @@ loadSettings()
 local screenGui, frame, statusLabel, honeyRateLabel, honeyTimeLabel
 local btnFarm, btnBugrun, btnVicious, btnWealth, btnGingerbread, btnAntPass, btnStockings, btnUnlock, btnBreak
 local setStatus, refreshButtons
-local bugrunFieldOn = {} -- [nome do field] = false quando desativado; padrão é ativado
 
 do
     screenGui = Instance.new("ScreenGui")
@@ -1897,7 +1899,7 @@ end
 -- ====== TOYS ======
 local function useToy(pos)
     moveTo(pos + Vector3.new(0, 10, 0))
-    task.wait(1.5)
+    task.wait(0.5)
     pauseIfDead()
     pressE()
     task.wait(1)
