@@ -77,6 +77,7 @@ local BUGRUN_FIELDS = {
     { name = "Bamboo Field", pos = Vector3.new(126.43, 20.33, -36.38), spawnTime = 300, waitTop = 5 },
     { name = "Pineapple Field", pos = Vector3.new(247.05, 67.63, -211.82), spawnTime = 1200, waitTop = 7 },
     { name = "Rose Field", pos = Vector3.new(-341.65, 19.56, 155.76), spawnTime = 1200, waitTop = 10 },
+    { name = "Mushroom Field", pos = Vector3.new(-93.568, 23.250, 120.683), spawnTime = 300, waitTop = 5 },
 }
 
 -- ====== BUGRUN CONFIG ======
@@ -244,286 +245,428 @@ end
 -- ====== GUI (DARK THEME) ======
 -- ============================================
 
-local screenGui = Instance.new("ScreenGui")
-screenGui.Name = "BSS_AutoFarm"
-screenGui.ResetOnSpawn = false
-screenGui.IgnoreGuiInset = true
-screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-screenGui.Parent = player:WaitForChild("PlayerGui")
+local screenGui, frame, statusLabel, honeyRateLabel, honeyTimeLabel
+local btnFarm, btnBugrun, btnVicious, btnWealth, btnGingerbread, btnAntPass, btnStockings, btnUnlock, btnBreak
+local setStatus, refreshButtons
+local bugrunFieldOn = {} -- [nome do field] = false quando desativado; padrão é ativado
 
-local COLOR_BG       = Color3.fromRGB(22, 24, 32)
-local COLOR_PANEL    = Color3.fromRGB(33, 36, 48)
-local COLOR_PANEL_2  = Color3.fromRGB(46, 50, 66)
-local COLOR_BORDER   = Color3.fromRGB(62, 68, 88)
-local COLOR_TEXT     = Color3.fromRGB(232, 236, 245)
-local COLOR_TEXT_DIM = Color3.fromRGB(138, 146, 168)
-local COLOR_YELLOW   = Color3.fromRGB(250, 190, 40)
-local COLOR_GREEN    = Color3.fromRGB(52, 168, 96)
-local COLOR_RED      = Color3.fromRGB(200, 62, 62)
-local COLOR_BLUE     = Color3.fromRGB(58, 130, 220)
-local COLOR_PURPLE   = Color3.fromRGB(140, 85, 210)
-local COLOR_GRAY     = Color3.fromRGB(64, 70, 88)
-local COLOR_WHITE    = Color3.fromRGB(255, 255, 255)
-local COLOR_PINK     = Color3.fromRGB(255, 150, 200)
-local COLOR_ORANGE   = Color3.fromRGB(245, 135, 40)
+do
+    screenGui = Instance.new("ScreenGui")
+    screenGui.Name = "BSS_AutoFarm"
+    screenGui.ResetOnSpawn = false
+    screenGui.IgnoreGuiInset = true
+    screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+    screenGui.Parent = player:WaitForChild("PlayerGui")
 
-local FRAME_W, FRAME_H, TITLE_H = 300, 306, 36
-local PAD = 10
-local BTN_H, BTN_GAP = 28, 6
-local BTN_W = (FRAME_W - PAD * 2 - BTN_GAP) / 2
-local GRID_Y = 96
+    -- ====== PALETA ======
+    local COLOR_BG       = Color3.fromRGB(18, 20, 28)
+    local COLOR_PANEL    = Color3.fromRGB(30, 33, 45)
+    local COLOR_PANEL_2  = Color3.fromRGB(44, 48, 64)
+    local COLOR_BORDER   = Color3.fromRGB(62, 68, 88)
+    local COLOR_TEXT     = Color3.fromRGB(236, 240, 248)
+    local COLOR_TEXT_DIM = Color3.fromRGB(130, 138, 162)
+    local COLOR_YELLOW   = Color3.fromRGB(250, 190, 40)
+    local COLOR_GREEN    = Color3.fromRGB(60, 190, 110)
+    local COLOR_RED      = Color3.fromRGB(210, 70, 70)
+    local COLOR_BLUE     = Color3.fromRGB(70, 140, 230)
+    local COLOR_CYAN     = Color3.fromRGB(80, 210, 230)
+    local COLOR_PURPLE   = Color3.fromRGB(150, 95, 220)
+    local COLOR_GRAY     = Color3.fromRGB(52, 58, 76)
+    local COLOR_WHITE    = Color3.fromRGB(255, 255, 255)
+    local COLOR_PINK     = Color3.fromRGB(255, 140, 195)
+    local COLOR_ORANGE   = Color3.fromRGB(245, 140, 50)
 
-local function addCorner(parent, radius)
-    local c = Instance.new("UICorner")
-    c.CornerRadius = UDim.new(0, radius)
-    c.Parent = parent
-end
+    -- ====== LAYOUT ======
+    local FRAME_W, FRAME_H, TITLE_H = 300, 292, 40
+    local FIELDS_W = 220
+    local PAD = 10
+    local BTN_H, BTN_GAP = 30, 6
+    local BTN_W = (FRAME_W - PAD * 2 - BTN_GAP) / 2
+    local GRID_Y = 100
+    local ROW_H, ROW_GAP = 22, 3
+    local ROWS_Y = TITLE_H + 24
 
-local function addStroke(parent, color, transparency)
-    local st = Instance.new("UIStroke")
-    st.Color = color
-    st.Thickness = 1
-    st.Transparency = transparency or 0.4
-    st.Parent = parent
-end
+    local baseColors = setmetatable({}, { __mode = "k" })
+    local hovered = {}
 
-local frame = Instance.new("Frame")
-frame.Size = UDim2.new(0, FRAME_W, 0, FRAME_H)
-frame.Position = UDim2.new(0, 20, 0, 20)
-frame.BackgroundColor3 = COLOR_BG
-frame.BorderSizePixel = 0
-frame.Active = true
-frame.ClipsDescendants = true
-frame.Parent = screenGui
-addCorner(frame, 12)
-addStroke(frame, COLOR_BORDER, 0.3)
+    local function addCorner(parent, radius)
+        local c = Instance.new("UICorner")
+        c.CornerRadius = UDim.new(0, radius)
+        c.Parent = parent
+    end
 
-local frameGradient = Instance.new("UIGradient")
-frameGradient.Rotation = 90
-frameGradient.Color = ColorSequence.new(Color3.fromRGB(36, 39, 52), Color3.fromRGB(20, 22, 29))
-frameGradient.Parent = frame
+    local function addStroke(parent, color, transparency)
+        local st = Instance.new("UIStroke")
+        st.Color = color
+        st.Thickness = 1
+        st.Transparency = transparency or 0.4
+        st.Parent = parent
+    end
 
-local titleBar = Instance.new("Frame")
-titleBar.Size = UDim2.new(1, 0, 0, TITLE_H)
-titleBar.BackgroundColor3 = COLOR_PANEL
-titleBar.BorderSizePixel = 0
-titleBar.Parent = frame
+    local function addGradient(parent, c1, c2, rot)
+        local g = Instance.new("UIGradient")
+        g.Rotation = rot or 90
+        g.Color = ColorSequence.new(c1, c2)
+        g.Parent = parent
+    end
 
-local dot = Instance.new("Frame")
-dot.Size = UDim2.new(0, 8, 0, 8)
-dot.Position = UDim2.new(0, 12, 0.5, -4)
-dot.BackgroundColor3 = COLOR_YELLOW
-dot.BorderSizePixel = 0
-dot.Parent = titleBar
-addCorner(dot, 4)
-
-local title = Instance.new("TextLabel")
-title.Size = UDim2.new(1, -60, 1, 0)
-title.Position = UDim2.new(0, 28, 0, 0)
-title.BackgroundTransparency = 1
-title.Text = "BSS Farm"
-title.TextColor3 = COLOR_TEXT
-title.Font = Enum.Font.GothamBold
-title.TextSize = 13
-title.TextXAlignment = Enum.TextXAlignment.Left
-title.Parent = titleBar
-
-local minimizeBtn = Instance.new("TextButton")
-minimizeBtn.Size = UDim2.new(0, 22, 0, 22)
-minimizeBtn.Position = UDim2.new(1, -30, 0.5, -11)
-minimizeBtn.BackgroundColor3 = COLOR_PANEL_2
-minimizeBtn.TextColor3 = COLOR_TEXT_DIM
-minimizeBtn.Text = "–"
-minimizeBtn.Font = Enum.Font.GothamBold
-minimizeBtn.TextSize = 14
-minimizeBtn.AutoButtonColor = false
-minimizeBtn.Parent = titleBar
-addCorner(minimizeBtn, 6)
-
-local content = Instance.new("Frame")
-content.Size = UDim2.new(1, 0, 1, -TITLE_H)
-content.Position = UDim2.new(0, 0, 0, TITLE_H)
-content.BackgroundTransparency = 1
-content.Parent = frame
-
-local statusBox = Instance.new("Frame")
-statusBox.Position = UDim2.new(0, PAD, 0, 8)
-statusBox.Size = UDim2.new(1, -PAD * 2, 0, 26)
-statusBox.BackgroundColor3 = COLOR_PANEL
-statusBox.BorderSizePixel = 0
-statusBox.Parent = content
-addCorner(statusBox, 7)
-
-local statusLabel = Instance.new("TextLabel")
-statusLabel.Size = UDim2.new(1, -16, 1, 0)
-statusLabel.Position = UDim2.new(0, 8, 0, 0)
-statusLabel.BackgroundTransparency = 1
-statusLabel.Text = "Status: ready"
-statusLabel.TextColor3 = COLOR_TEXT
-statusLabel.Font = Enum.Font.GothamMedium
-statusLabel.TextSize = 10
-statusLabel.TextXAlignment = Enum.TextXAlignment.Left
-statusLabel.TextTruncate = Enum.TextTruncate.AtEnd
-statusLabel.Parent = statusBox
-
-local honeyFrame = Instance.new("Frame")
-honeyFrame.Position = UDim2.new(0, PAD, 0, 42)
-honeyFrame.Size = UDim2.new(1, -PAD * 2, 0, 46)
-honeyFrame.BackgroundColor3 = COLOR_PANEL
-honeyFrame.BorderSizePixel = 0
-honeyFrame.Parent = content
-addCorner(honeyFrame, 7)
-
-local honeyTitle = Instance.new("TextLabel")
-honeyTitle.Size = UDim2.new(0.5, 0, 0, 12)
-honeyTitle.Position = UDim2.new(0, 10, 0, 6)
-honeyTitle.BackgroundTransparency = 1
-honeyTitle.Text = "HONEY GAINED"
-honeyTitle.TextColor3 = COLOR_YELLOW
-honeyTitle.Font = Enum.Font.GothamBold
-honeyTitle.TextSize = 9
-honeyTitle.TextXAlignment = Enum.TextXAlignment.Left
-honeyTitle.Parent = honeyFrame
-
-local honeyTimeLabel = Instance.new("TextLabel")
-honeyTimeLabel.Size = UDim2.new(0.5, -10, 0, 12)
-honeyTimeLabel.Position = UDim2.new(0.5, 0, 0, 6)
-honeyTimeLabel.BackgroundTransparency = 1
-honeyTimeLabel.Text = "--"
-honeyTimeLabel.TextColor3 = COLOR_TEXT_DIM
-honeyTimeLabel.Font = Enum.Font.GothamMedium
-honeyTimeLabel.TextSize = 9
-honeyTimeLabel.TextXAlignment = Enum.TextXAlignment.Right
-honeyTimeLabel.Parent = honeyFrame
-
-local honeyRateLabel = Instance.new("TextLabel")
-honeyRateLabel.Size = UDim2.new(1, -20, 0, 20)
-honeyRateLabel.Position = UDim2.new(0, 10, 0, 19)
-honeyRateLabel.BackgroundTransparency = 1
-honeyRateLabel.Text = "--"
-honeyRateLabel.TextColor3 = COLOR_TEXT
-honeyRateLabel.Font = Enum.Font.GothamBold
-honeyRateLabel.TextSize = 18
-honeyRateLabel.TextXAlignment = Enum.TextXAlignment.Left
-honeyRateLabel.Parent = honeyFrame
-
-local baseColors = setmetatable({}, { __mode = "k" })
-local hovered = {}
-
-local function refreshButtonColor(btn)
-    local base = baseColors[btn] or COLOR_GRAY
-    local target = hovered[btn] and base:Lerp(COLOR_WHITE, 0.12) or base
-    TweenService:Create(btn, TweenInfo.new(0.12), { BackgroundColor3 = target }):Play()
-end
-
-local function setButtonColor(btn, color)
-    baseColors[btn] = color
-    refreshButtonColor(btn)
-end
-
-local function createButton(text, col, row, parent, full)
-    local btn = Instance.new("TextButton")
-    btn.Size = UDim2.new(0, full and (FRAME_W - PAD * 2) or BTN_W, 0, BTN_H)
-    btn.Position = UDim2.new(0, PAD + col * (BTN_W + BTN_GAP), 0, GRID_Y + row * (BTN_H + BTN_GAP))
-    btn.BackgroundColor3 = COLOR_GRAY
-    btn.TextColor3 = COLOR_WHITE
-    btn.Text = text
-    btn.Font = Enum.Font.GothamBold
-    btn.TextScaled = true
-    btn.AutoButtonColor = false
-    btn.Parent = parent
-    addCorner(btn, 7)
-    addStroke(btn, Color3.fromRGB(0, 0, 0), 0.6)
-
-    local textSize = Instance.new("UITextSizeConstraint")
-    textSize.MaxTextSize = 11
-    textSize.MinTextSize = 7
-    textSize.Parent = btn
-
-    baseColors[btn] = COLOR_GRAY
-    btn.MouseEnter:Connect(function() hovered[btn] = true; refreshButtonColor(btn) end)
-    btn.MouseLeave:Connect(function() hovered[btn] = false; refreshButtonColor(btn) end)
-    return btn
-end
-
-local btnFarm        = createButton("AUTO FARM", 0, 0, content)
-local btnBugrun      = createButton("BUGRUN", 1, 0, content)
-local btnVicious     = createButton("VICIOUS", 0, 1, content)
-local btnWealth      = createButton("WEALTH", 1, 1, content)
-local btnGingerbread = createButton("GINGERBREAD", 0, 2, content)
-local btnAntPass     = createButton("ANT PASS", 1, 2, content)
-local btnStockings   = createButton("STOCKINGS", 0, 3, content)
-local btnUnlock      = createButton("UNLOCK CAMERA", 1, 3, content)
-local btnBreak       = createButton("BREAK", 0, 4, content, true)
-setButtonColor(btnBreak, COLOR_RED)
-
-local dragging, dragInput, dragStart, startPos = false, nil, nil, nil
-frame.InputBegan:Connect(function(input)
-    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-        dragging = true
-        dragStart = input.Position
-        startPos = frame.Position
-        input.Changed:Connect(function()
-            if input.UserInputState == Enum.UserInputState.End then dragging = false end
+    local function makeDraggable(handle, target)
+        local dragging, dragInput, dragStart, startPos = false, nil, nil, nil
+        handle.InputBegan:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+                dragging = true
+                dragStart = input.Position
+                startPos = target.Position
+                input.Changed:Connect(function()
+                    if input.UserInputState == Enum.UserInputState.End then dragging = false end
+                end)
+            end
+        end)
+        handle.InputChanged:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+                dragInput = input
+            end
+        end)
+        UserInputService.InputChanged:Connect(function(input)
+            if input == dragInput and dragging then
+                local delta = input.Position - dragStart
+                target.Position = UDim2.new(
+                    startPos.X.Scale, startPos.X.Offset + delta.X,
+                    startPos.Y.Scale, startPos.Y.Offset + delta.Y
+                )
+            end
         end)
     end
-end)
-frame.InputChanged:Connect(function(input)
-    if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
-        dragInput = input
-    end
-end)
-UserInputService.InputChanged:Connect(function(input)
-    if input == dragInput and dragging then
-        local delta = input.Position - dragStart
-        frame.Position = UDim2.new(
-            startPos.X.Scale, startPos.X.Offset + delta.X,
-            startPos.Y.Scale, startPos.Y.Offset + delta.Y
-        )
-    end
-end)
 
-local minimized = false
-minimizeBtn.MouseButton1Click:Connect(function()
-    minimized = not minimized
-    content.Visible = not minimized
-    minimizeBtn.Text = minimized and "+" or "–"
-    TweenService:Create(frame, TweenInfo.new(0.18), {
-        Size = UDim2.new(0, FRAME_W, 0, minimized and TITLE_H or FRAME_H)
-    }):Play()
-end)
-minimizeBtn.MouseEnter:Connect(function()
-    TweenService:Create(minimizeBtn, TweenInfo.new(0.1), { BackgroundColor3 = COLOR_BORDER }):Play()
-end)
-minimizeBtn.MouseLeave:Connect(function()
-    TweenService:Create(minimizeBtn, TweenInfo.new(0.1), { BackgroundColor3 = COLOR_PANEL_2 }):Play()
-end)
-
--- ====== HELPERS ======
-local function setStatus(txt)
-    statusLabel.Text = "Status: " .. txt
-end
-
-local function refreshButtons()
-    local function label(name, on)
-        return name .. "  ·  " .. (on and "ON" or "OFF")
+    local function refreshButtonColor(btn)
+        local base = baseColors[btn] or COLOR_GRAY
+        local target = hovered[btn] and base:Lerp(COLOR_WHITE, 0.12) or base
+        TweenService:Create(btn, TweenInfo.new(0.15), { BackgroundColor3 = target }):Play()
     end
-    btnFarm.Text = label("AUTO FARM", autoFarmOn)
-    setButtonColor(btnFarm, autoFarmOn and COLOR_GREEN or COLOR_RED)
-    btnBugrun.Text = label("BUGRUN", bugrunOn)
-    setButtonColor(btnBugrun, bugrunOn and COLOR_BLUE or COLOR_GRAY)
-    btnVicious.Text = label("VICIOUS", viciousOn)
-    setButtonColor(btnVicious, viciousOn and COLOR_PURPLE or COLOR_GRAY)
-    btnWealth.Text = label("WEALTH", wealthClockOn)
-    setButtonColor(btnWealth, wealthClockOn and COLOR_ORANGE or COLOR_GRAY)
-    btnGingerbread.Text = label("GINGERBREAD", gingerbreadOn)
-    setButtonColor(btnGingerbread, gingerbreadOn and COLOR_PINK or COLOR_GRAY)
-    btnAntPass.Text = label("ANT PASS", antPassOn)
-    setButtonColor(btnAntPass, antPassOn and COLOR_GREEN or COLOR_GRAY)
-    btnStockings.Text = label("STOCKINGS", X.enabled.stockings)
-    setButtonColor(btnStockings, X.enabled.stockings and COLOR_PINK or COLOR_GRAY)
-    btnUnlock.Text = label("UNLOCK CAMERA", cameraUnlock)
-    setButtonColor(btnUnlock, cameraUnlock and COLOR_ORANGE or COLOR_GRAY)
+
+    local function setButtonColor(btn, color)
+        baseColors[btn] = color
+        refreshButtonColor(btn)
+    end
+
+    local function createButton(text, col, row, parent, full)
+        local btn = Instance.new("TextButton")
+        btn.Size = UDim2.new(0, full and (FRAME_W - PAD * 2) or BTN_W, 0, BTN_H)
+        btn.Position = UDim2.new(0, PAD + col * (BTN_W + BTN_GAP), 0, GRID_Y + row * (BTN_H + BTN_GAP))
+        btn.BackgroundColor3 = COLOR_GRAY
+        btn.TextColor3 = COLOR_WHITE
+        btn.Text = text
+        btn.Font = Enum.Font.GothamBold
+        btn.TextScaled = true
+        btn.AutoButtonColor = false
+        btn.Parent = parent
+        addCorner(btn, 8)
+        addStroke(btn, Color3.fromRGB(0, 0, 0), 0.6)
+
+        local textSize = Instance.new("UITextSizeConstraint")
+        textSize.MaxTextSize = 11
+        textSize.MinTextSize = 7
+        textSize.Parent = btn
+
+        baseColors[btn] = COLOR_GRAY
+        btn.MouseEnter:Connect(function() hovered[btn] = true; refreshButtonColor(btn) end)
+        btn.MouseLeave:Connect(function() hovered[btn] = false; refreshButtonColor(btn) end)
+        return btn
+    end
+
+    -- ====== JANELA PRINCIPAL ======
+    frame = Instance.new("Frame")
+    frame.Name = "Main"
+    frame.Size = UDim2.new(0, FRAME_W, 0, FRAME_H)
+    frame.Position = UDim2.new(0, 20, 0, 20)
+    frame.BackgroundColor3 = COLOR_BG
+    frame.BorderSizePixel = 0
+    frame.Active = true
+    frame.ClipsDescendants = true
+    frame.Parent = screenGui
+    addCorner(frame, 14)
+    addStroke(frame, COLOR_BORDER, 0.2)
+    addGradient(frame, Color3.fromRGB(34, 37, 52), Color3.fromRGB(16, 18, 25), 90)
+
+    local titleBar = Instance.new("Frame")
+    titleBar.Size = UDim2.new(1, 0, 0, TITLE_H)
+    titleBar.BackgroundColor3 = COLOR_PANEL
+    titleBar.BorderSizePixel = 0
+    titleBar.Parent = frame
+
+    local titleAccent = Instance.new("Frame")
+    titleAccent.Size = UDim2.new(1, 0, 0, 2)
+    titleAccent.BackgroundColor3 = COLOR_WHITE
+    titleAccent.BorderSizePixel = 0
+    titleAccent.Parent = titleBar
+    addGradient(titleAccent, COLOR_YELLOW, COLOR_ORANGE, 0)
+
+    local dot = Instance.new("Frame")
+    dot.Size = UDim2.new(0, 8, 0, 8)
+    dot.Position = UDim2.new(0, 14, 0.5, -4)
+    dot.BackgroundColor3 = COLOR_YELLOW
+    dot.BorderSizePixel = 0
+    dot.Parent = titleBar
+    addCorner(dot, 4)
+
+    local title = Instance.new("TextLabel")
+    title.Size = UDim2.new(1, -70, 1, 0)
+    title.Position = UDim2.new(0, 30, 0, 0)
+    title.BackgroundTransparency = 1
+    title.Text = "BSS Farm"
+    title.TextColor3 = COLOR_TEXT
+    title.Font = Enum.Font.GothamBold
+    title.TextSize = 14
+    title.TextXAlignment = Enum.TextXAlignment.Left
+    title.Parent = titleBar
+
+    local minimizeBtn = Instance.new("TextButton")
+    minimizeBtn.Size = UDim2.new(0, 24, 0, 24)
+    minimizeBtn.Position = UDim2.new(1, -32, 0.5, -12)
+    minimizeBtn.BackgroundColor3 = COLOR_PANEL_2
+    minimizeBtn.TextColor3 = COLOR_TEXT_DIM
+    minimizeBtn.Text = "–"
+    minimizeBtn.Font = Enum.Font.GothamBold
+    minimizeBtn.TextSize = 14
+    minimizeBtn.AutoButtonColor = false
+    minimizeBtn.Parent = titleBar
+    addCorner(minimizeBtn, 6)
+
+    makeDraggable(titleBar, frame)
+
+    local content = Instance.new("Frame")
+    content.Size = UDim2.new(1, 0, 1, -TITLE_H)
+    content.Position = UDim2.new(0, 0, 0, TITLE_H)
+    content.BackgroundTransparency = 1
+    content.Parent = frame
+
+    local statusBox = Instance.new("Frame")
+    statusBox.Position = UDim2.new(0, PAD, 0, 8)
+    statusBox.Size = UDim2.new(1, -PAD * 2, 0, 26)
+    statusBox.BackgroundColor3 = COLOR_PANEL
+    statusBox.BorderSizePixel = 0
+    statusBox.Parent = content
+    addCorner(statusBox, 8)
+
+    statusLabel = Instance.new("TextLabel")
+    statusLabel.Size = UDim2.new(1, -16, 1, 0)
+    statusLabel.Position = UDim2.new(0, 8, 0, 0)
+    statusLabel.BackgroundTransparency = 1
+    statusLabel.Text = "Status: ready"
+    statusLabel.TextColor3 = COLOR_TEXT
+    statusLabel.Font = Enum.Font.GothamMedium
+    statusLabel.TextSize = 10
+    statusLabel.TextXAlignment = Enum.TextXAlignment.Left
+    statusLabel.TextTruncate = Enum.TextTruncate.AtEnd
+    statusLabel.Parent = statusBox
+
+    -- ====== HONEY CARD ======
+    local honeyFrame = Instance.new("Frame")
+    honeyFrame.Position = UDim2.new(0, PAD, 0, 42)
+    honeyFrame.Size = UDim2.new(1, -PAD * 2, 0, 50)
+    honeyFrame.BackgroundColor3 = COLOR_PANEL
+    honeyFrame.BorderSizePixel = 0
+    honeyFrame.Parent = content
+    addCorner(honeyFrame, 8)
+    addStroke(honeyFrame, COLOR_BORDER, 0.5)
+
+    local honeyTitle = Instance.new("TextLabel")
+    honeyTitle.Size = UDim2.new(0.5, 0, 0, 12)
+    honeyTitle.Position = UDim2.new(0, 10, 0, 7)
+    honeyTitle.BackgroundTransparency = 1
+    honeyTitle.Text = "HONEY GAINED"
+    honeyTitle.TextColor3 = COLOR_YELLOW
+    honeyTitle.Font = Enum.Font.GothamBold
+    honeyTitle.TextSize = 9
+    honeyTitle.TextXAlignment = Enum.TextXAlignment.Left
+    honeyTitle.Parent = honeyFrame
+
+    honeyTimeLabel = Instance.new("TextLabel")
+    honeyTimeLabel.Size = UDim2.new(0.5, -10, 0, 12)
+    honeyTimeLabel.Position = UDim2.new(0.5, 0, 0, 7)
+    honeyTimeLabel.BackgroundTransparency = 1
+    honeyTimeLabel.Text = "--"
+    honeyTimeLabel.TextColor3 = COLOR_TEXT_DIM
+    honeyTimeLabel.Font = Enum.Font.GothamMedium
+    honeyTimeLabel.TextSize = 9
+    honeyTimeLabel.TextXAlignment = Enum.TextXAlignment.Right
+    honeyTimeLabel.Parent = honeyFrame
+
+    honeyRateLabel = Instance.new("TextLabel")
+    honeyRateLabel.Size = UDim2.new(1, -20, 0, 22)
+    honeyRateLabel.Position = UDim2.new(0, 10, 0, 21)
+    honeyRateLabel.BackgroundTransparency = 1
+    honeyRateLabel.Text = "--"
+    honeyRateLabel.TextColor3 = COLOR_TEXT
+    honeyRateLabel.Font = Enum.Font.GothamBold
+    honeyRateLabel.TextSize = 18
+    honeyRateLabel.TextXAlignment = Enum.TextXAlignment.Left
+    honeyRateLabel.Parent = honeyFrame
+
+    -- ====== BOTÕES ======
+    btnFarm        = createButton("AUTO FARM", 0, 0, content)
+    btnBugrun      = createButton("BUGRUN", 1, 0, content)
+    btnVicious     = createButton("VICIOUS", 0, 1, content)
+    btnWealth      = createButton("WEALTH", 1, 1, content)
+    btnGingerbread = createButton("GINGERBREAD", 0, 2, content)
+    btnAntPass     = createButton("ANT PASS", 1, 2, content)
+    btnStockings   = createButton("STOCKINGS", 0, 3, content)
+    btnUnlock      = createButton("UNLOCK CAMERA", 1, 3, content)
+    btnBreak       = createButton("BREAK", 0, 4, content, true)
+    setButtonColor(btnBreak, COLOR_RED)
+
+    local minimized = false
+    minimizeBtn.MouseButton1Click:Connect(function()
+        minimized = not minimized
+        content.Visible = not minimized
+        minimizeBtn.Text = minimized and "+" or "–"
+        TweenService:Create(frame, TweenInfo.new(0.18), {
+            Size = UDim2.new(0, FRAME_W, 0, minimized and TITLE_H or FRAME_H)
+        }):Play()
+    end)
+    minimizeBtn.MouseEnter:Connect(function()
+        TweenService:Create(minimizeBtn, TweenInfo.new(0.1), { BackgroundColor3 = COLOR_BORDER }):Play()
+    end)
+    minimizeBtn.MouseLeave:Connect(function()
+        TweenService:Create(minimizeBtn, TweenInfo.new(0.1), { BackgroundColor3 = COLOR_PANEL_2 }):Play()
+    end)
+
+    setStatus = function(txt)
+        statusLabel.Text = "Status: " .. txt
+    end
+
+    refreshButtons = function()
+        local function label(name, on)
+            return name .. "  ·  " .. (on and "ON" or "OFF")
+        end
+        btnFarm.Text = label("AUTO FARM", autoFarmOn)
+        setButtonColor(btnFarm, autoFarmOn and COLOR_GREEN or COLOR_RED)
+        btnBugrun.Text = label("BUGRUN", bugrunOn)
+        setButtonColor(btnBugrun, bugrunOn and COLOR_BLUE or COLOR_GRAY)
+        btnVicious.Text = label("VICIOUS", viciousOn)
+        setButtonColor(btnVicious, viciousOn and COLOR_PURPLE or COLOR_GRAY)
+        btnWealth.Text = label("WEALTH", wealthClockOn)
+        setButtonColor(btnWealth, wealthClockOn and COLOR_ORANGE or COLOR_GRAY)
+        btnGingerbread.Text = label("GINGERBREAD", gingerbreadOn)
+        setButtonColor(btnGingerbread, gingerbreadOn and COLOR_PINK or COLOR_GRAY)
+        btnAntPass.Text = label("ANT PASS", antPassOn)
+        setButtonColor(btnAntPass, antPassOn and COLOR_GREEN or COLOR_GRAY)
+        btnStockings.Text = label("STOCKINGS", X.enabled.stockings)
+        setButtonColor(btnStockings, X.enabled.stockings and COLOR_PINK or COLOR_GRAY)
+        btnUnlock.Text = label("UNLOCK CAMERA", cameraUnlock)
+        setButtonColor(btnUnlock, cameraUnlock and COLOR_ORANGE or COLOR_GRAY)
+    end
+
+    -- ====== PAINEL DOS BUGRUN FIELDS ======
+    local fieldsFrame = Instance.new("Frame")
+    fieldsFrame.Name = "BugrunFields"
+    fieldsFrame.Size = UDim2.new(0, FIELDS_W, 0, FRAME_H)
+    fieldsFrame.Position = UDim2.new(0, 20 + FRAME_W + 10, 0, 20)
+    fieldsFrame.BackgroundColor3 = COLOR_BG
+    fieldsFrame.BorderSizePixel = 0
+    fieldsFrame.Active = true
+    fieldsFrame.ClipsDescendants = true
+    fieldsFrame.Parent = screenGui
+    addCorner(fieldsFrame, 14)
+    addStroke(fieldsFrame, COLOR_BORDER, 0.2)
+    addGradient(fieldsFrame, Color3.fromRGB(34, 37, 52), Color3.fromRGB(16, 18, 25), 90)
+
+    local fieldsTitle = Instance.new("Frame")
+    fieldsTitle.Size = UDim2.new(1, 0, 0, TITLE_H)
+    fieldsTitle.BackgroundColor3 = COLOR_PANEL
+    fieldsTitle.BorderSizePixel = 0
+    fieldsTitle.Parent = fieldsFrame
+
+    local fieldsAccent = Instance.new("Frame")
+    fieldsAccent.Size = UDim2.new(1, 0, 0, 2)
+    fieldsAccent.BackgroundColor3 = COLOR_WHITE
+    fieldsAccent.BorderSizePixel = 0
+    fieldsAccent.Parent = fieldsTitle
+    addGradient(fieldsAccent, COLOR_BLUE, COLOR_CYAN, 0)
+
+    local fieldsTitleLabel = Instance.new("TextLabel")
+    fieldsTitleLabel.Size = UDim2.new(1, -90, 1, 0)
+    fieldsTitleLabel.Position = UDim2.new(0, 14, 0, 0)
+    fieldsTitleLabel.BackgroundTransparency = 1
+    fieldsTitleLabel.Text = "BUGRUN FIELDS"
+    fieldsTitleLabel.TextColor3 = COLOR_TEXT
+    fieldsTitleLabel.Font = Enum.Font.GothamBold
+    fieldsTitleLabel.TextSize = 12
+    fieldsTitleLabel.TextXAlignment = Enum.TextXAlignment.Left
+    fieldsTitleLabel.Parent = fieldsTitle
+
+    local fieldsCountLabel = Instance.new("TextLabel")
+    fieldsCountLabel.Size = UDim2.new(0, 80, 1, 0)
+    fieldsCountLabel.Position = UDim2.new(1, -90, 0, 0)
+    fieldsCountLabel.BackgroundTransparency = 1
+    fieldsCountLabel.Text = "0/0"
+    fieldsCountLabel.TextColor3 = COLOR_TEXT_DIM
+    fieldsCountLabel.Font = Enum.Font.GothamMedium
+    fieldsCountLabel.TextSize = 10
+    fieldsCountLabel.TextXAlignment = Enum.TextXAlignment.Right
+    fieldsCountLabel.Parent = fieldsTitle
+
+    makeDraggable(fieldsTitle, fieldsFrame)
+
+    local fieldButtons = {}
+
+    local function refreshFieldButtons()
+        local onCount = 0
+        for _, entry in ipairs(fieldButtons) do
+            local on = bugrunFieldOn[entry.data.name] ~= false
+            if on then onCount += 1 end
+            setButtonColor(entry.btn, on and COLOR_GREEN or COLOR_GRAY)
+            entry.pill.Text = on and "ON" or "OFF"
+            entry.pill.BackgroundColor3 = on and COLOR_WHITE or COLOR_PANEL
+            entry.pill.TextColor3 = on and COLOR_GREEN or COLOR_TEXT_DIM
+        end
+        fieldsCountLabel.Text = onCount .. "/" .. #fieldButtons .. " ON"
+    end
+
+    for i, data in ipairs(BUGRUN_FIELDS) do
+        local row = Instance.new("TextButton")
+        row.Size = UDim2.new(1, -PAD * 2, 0, ROW_H)
+        row.Position = UDim2.new(0, PAD, 0, ROWS_Y + (i - 1) * (ROW_H + ROW_GAP))
+        row.BackgroundColor3 = COLOR_GRAY
+        row.Text = data.name
+        row.TextColor3 = COLOR_WHITE
+        row.Font = Enum.Font.GothamMedium
+        row.TextSize = 11
+        row.TextXAlignment = Enum.TextXAlignment.Left
+        row.AutoButtonColor = false
+        row.Parent = fieldsFrame
+        addCorner(row, 6)
+        addStroke(row, Color3.fromRGB(0, 0, 0), 0.6)
+
+        local rowPad = Instance.new("UIPadding")
+        rowPad.PaddingLeft = UDim.new(0, 8)
+        rowPad.Parent = row
+
+        local pill = Instance.new("TextLabel")
+        pill.Size = UDim2.new(0, 34, 0, 14)
+        pill.Position = UDim2.new(1, -40, 0.5, -7)
+        pill.BackgroundColor3 = COLOR_PANEL
+        pill.Font = Enum.Font.GothamBold
+        pill.TextSize = 9
+        pill.Text = "ON"
+        pill.TextColor3 = COLOR_GREEN
+        pill.BorderSizePixel = 0
+        pill.Parent = row
+        addCorner(pill, 5)
+
+        baseColors[row] = COLOR_GRAY
+        row.MouseEnter:Connect(function() hovered[row] = true; refreshButtonColor(row) end)
+        row.MouseLeave:Connect(function() hovered[row] = false; refreshButtonColor(row) end)
+        row.MouseButton1Click:Connect(function()
+            if scriptDestroyed then return end
+            bugrunFieldOn[data.name] = bugrunFieldOn[data.name] == false
+            refreshFieldButtons()
+        end)
+
+        table.insert(fieldButtons, { data = data, btn = row, pill = pill })
+    end
+
+    refreshFieldButtons()
 end
 
 local function getHRP()
@@ -2195,7 +2338,12 @@ local function bugrunCycle()
     for i, data in ipairs(BUGRUN_FIELDS) do
         if scriptDestroyed or not autoFarmOn then break end
         if not bugrunOn then break end
-        local ready, reason = fieldReady(data)
+        local ready, reason
+        if bugrunFieldOn[data.name] == false then
+            ready, reason = false, "desativado na UI"
+        else
+            ready, reason = fieldReady(data)
+        end
         if not ready then
             skipped += 1
             setStatus(string.format("Bugrun %d/%d: %s SKIPPED (%s)", i, #BUGRUN_FIELDS, data.name, reason))
