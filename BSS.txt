@@ -245,6 +245,49 @@ end
 -- ====== GUI (DARK THEME) ======
 -- ============================================
 
+-- ====== CONFIGURAÇÕES (salvas em arquivo, carregadas no rejoin) ======
+local loadSettings, saveSettings
+do
+    local HttpService = game:GetService("HttpService")
+    local SETTINGS_FILE = "bss_settings.json"
+
+    loadSettings = function()
+        local ok, raw = pcall(readfile, SETTINGS_FILE)
+        if not ok or type(raw) ~= "string" or raw == "" then return end
+        local okD, data = pcall(function() return HttpService:JSONDecode(raw) end)
+        if not okD or type(data) ~= "table" then return end
+        if type(data.wealthClockOn) == "boolean" then wealthClockOn = data.wealthClockOn end
+        if type(data.gingerbreadOn) == "boolean" then gingerbreadOn = data.gingerbreadOn end
+        if type(data.antPassOn) == "boolean" then antPassOn = data.antPassOn end
+        if type(data.bugrunOn) == "boolean" then bugrunOn = data.bugrunOn end
+        if type(data.viciousOn) == "boolean" then viciousOn = data.viciousOn end
+        if type(data.stockings) == "boolean" then X.enabled.stockings = data.stockings end
+        if type(data.cameraUnlock) == "boolean" then cameraUnlock = data.cameraUnlock end
+        if type(data.bugrunFields) == "table" then
+            for name, on in pairs(data.bugrunFields) do
+                if type(on) == "boolean" then bugrunFieldOn[name] = on end
+            end
+        end
+    end
+
+    saveSettings = function()
+        local data = {
+            wealthClockOn = wealthClockOn,
+            gingerbreadOn = gingerbreadOn,
+            antPassOn = antPassOn,
+            bugrunOn = bugrunOn,
+            viciousOn = viciousOn,
+            stockings = X.enabled.stockings,
+            cameraUnlock = cameraUnlock,
+            bugrunFields = bugrunFieldOn,
+        }
+        local okE, json = pcall(function() return HttpService:JSONEncode(data) end)
+        if okE then pcall(writefile, SETTINGS_FILE, json) end
+    end
+end
+
+loadSettings()
+
 local screenGui, frame, statusLabel, honeyRateLabel, honeyTimeLabel
 local btnFarm, btnBugrun, btnVicious, btnWealth, btnGingerbread, btnAntPass, btnStockings, btnUnlock, btnBreak
 local setStatus, refreshButtons
@@ -269,22 +312,24 @@ do
     local COLOR_GREEN    = Color3.fromRGB(60, 190, 110)
     local COLOR_RED      = Color3.fromRGB(210, 70, 70)
     local COLOR_BLUE     = Color3.fromRGB(70, 140, 230)
-    local COLOR_CYAN     = Color3.fromRGB(80, 210, 230)
     local COLOR_PURPLE   = Color3.fromRGB(150, 95, 220)
     local COLOR_GRAY     = Color3.fromRGB(52, 58, 76)
     local COLOR_WHITE    = Color3.fromRGB(255, 255, 255)
     local COLOR_PINK     = Color3.fromRGB(255, 140, 195)
     local COLOR_ORANGE   = Color3.fromRGB(245, 140, 50)
 
-    -- ====== LAYOUT ======
-    local FRAME_W, FRAME_H, TITLE_H = 300, 292, 40
-    local FIELDS_W = 220
-    local PAD = 10
-    local BTN_H, BTN_GAP = 30, 6
+    -- ====== LAYOUT (tudo relativo ao conteúdo, abaixo da barra de título) ======
+    local FRAME_W, TITLE_H = 300, 40
+    local PAD = 14                      -- margem entre a borda do frame e os botões
+    local BTN_H, BTN_GAP = 30, 8
     local BTN_W = (FRAME_W - PAD * 2 - BTN_GAP) / 2
-    local GRID_Y = 100
-    local ROW_H, ROW_GAP = 22, 3
-    local ROWS_Y = TITLE_H + 24
+    local GRID_Y = 110
+    local SECTION_Y = 304
+    local FIELDS_Y = 326
+    local FIELD_H, FIELD_GAP = 26, 6
+    local fieldRows = math.ceil(#BUGRUN_FIELDS / 2)
+    local CONTENT_H = FIELDS_Y + fieldRows * (FIELD_H + FIELD_GAP) - FIELD_GAP + PAD
+    local FRAME_H = TITLE_H + CONTENT_H
 
     local baseColors = setmetatable({}, { __mode = "k" })
     local hovered = {}
@@ -349,10 +394,10 @@ do
         refreshButtonColor(btn)
     end
 
-    local function createButton(text, col, row, parent, full)
+    local function createButton(text, x, y, w, h, parent)
         local btn = Instance.new("TextButton")
-        btn.Size = UDim2.new(0, full and (FRAME_W - PAD * 2) or BTN_W, 0, BTN_H)
-        btn.Position = UDim2.new(0, PAD + col * (BTN_W + BTN_GAP), 0, GRID_Y + row * (BTN_H + BTN_GAP))
+        btn.Size = UDim2.new(0, w, 0, h)
+        btn.Position = UDim2.new(0, x, 0, y)
         btn.BackgroundColor3 = COLOR_GRAY
         btn.TextColor3 = COLOR_WHITE
         btn.Text = text
@@ -374,7 +419,10 @@ do
         return btn
     end
 
-    -- ====== JANELA PRINCIPAL ======
+    local function gridX(col) return PAD + col * (BTN_W + BTN_GAP) end
+    local function gridY(row) return GRID_Y + row * (BTN_H + BTN_GAP) end
+
+    -- ====== JANELA ÚNICA ======
     frame = Instance.new("Frame")
     frame.Name = "Main"
     frame.Size = UDim2.new(0, FRAME_W, 0, FRAME_H)
@@ -440,8 +488,9 @@ do
     content.BackgroundTransparency = 1
     content.Parent = frame
 
+    -- ====== STATUS ======
     local statusBox = Instance.new("Frame")
-    statusBox.Position = UDim2.new(0, PAD, 0, 8)
+    statusBox.Position = UDim2.new(0, PAD, 0, 12)
     statusBox.Size = UDim2.new(1, -PAD * 2, 0, 26)
     statusBox.BackgroundColor3 = COLOR_PANEL
     statusBox.BorderSizePixel = 0
@@ -462,7 +511,7 @@ do
 
     -- ====== HONEY CARD ======
     local honeyFrame = Instance.new("Frame")
-    honeyFrame.Position = UDim2.new(0, PAD, 0, 42)
+    honeyFrame.Position = UDim2.new(0, PAD, 0, 48)
     honeyFrame.Size = UDim2.new(1, -PAD * 2, 0, 50)
     honeyFrame.BackgroundColor3 = COLOR_PANEL
     honeyFrame.BorderSizePixel = 0
@@ -503,18 +552,77 @@ do
     honeyRateLabel.TextXAlignment = Enum.TextXAlignment.Left
     honeyRateLabel.Parent = honeyFrame
 
-    -- ====== BOTÕES ======
-    btnFarm        = createButton("AUTO FARM", 0, 0, content)
-    btnBugrun      = createButton("BUGRUN", 1, 0, content)
-    btnVicious     = createButton("VICIOUS", 0, 1, content)
-    btnWealth      = createButton("WEALTH", 1, 1, content)
-    btnGingerbread = createButton("GINGERBREAD", 0, 2, content)
-    btnAntPass     = createButton("ANT PASS", 1, 2, content)
-    btnStockings   = createButton("STOCKINGS", 0, 3, content)
-    btnUnlock      = createButton("UNLOCK CAMERA", 1, 3, content)
-    btnBreak       = createButton("BREAK", 0, 4, content, true)
+    -- ====== BOTÕES PRINCIPAIS ======
+    btnFarm        = createButton("AUTO FARM", gridX(0), gridY(0), BTN_W, BTN_H, content)
+    btnBugrun      = createButton("BUGRUN", gridX(1), gridY(0), BTN_W, BTN_H, content)
+    btnVicious     = createButton("VICIOUS", gridX(0), gridY(1), BTN_W, BTN_H, content)
+    btnWealth      = createButton("WEALTH", gridX(1), gridY(1), BTN_W, BTN_H, content)
+    btnGingerbread = createButton("GINGERBREAD", gridX(0), gridY(2), BTN_W, BTN_H, content)
+    btnAntPass     = createButton("ANT PASS", gridX(1), gridY(2), BTN_W, BTN_H, content)
+    btnStockings   = createButton("STOCKINGS", gridX(0), gridY(3), BTN_W, BTN_H, content)
+    btnUnlock      = createButton("UNLOCK CAMERA", gridX(1), gridY(3), BTN_W, BTN_H, content)
+    btnBreak       = createButton("BREAK", PAD, gridY(4), FRAME_W - PAD * 2, BTN_H, content)
     setButtonColor(btnBreak, COLOR_RED)
 
+    -- ====== SEÇÃO BUGRUN FIELDS (dentro da mesma janela) ======
+    local divider = Instance.new("Frame")
+    divider.Position = UDim2.new(0, PAD, 0, SECTION_Y - 8)
+    divider.Size = UDim2.new(1, -PAD * 2, 0, 1)
+    divider.BackgroundColor3 = COLOR_BORDER
+    divider.BackgroundTransparency = 0.3
+    divider.BorderSizePixel = 0
+    divider.Parent = content
+
+    local sectionTitle = Instance.new("TextLabel")
+    sectionTitle.Position = UDim2.new(0, PAD, 0, SECTION_Y)
+    sectionTitle.Size = UDim2.new(0.6, 0, 0, 14)
+    sectionTitle.BackgroundTransparency = 1
+    sectionTitle.Text = "BUGRUN FIELDS"
+    sectionTitle.TextColor3 = COLOR_TEXT
+    sectionTitle.Font = Enum.Font.GothamBold
+    sectionTitle.TextSize = 10
+    sectionTitle.TextXAlignment = Enum.TextXAlignment.Left
+    sectionTitle.Parent = content
+
+    local sectionCount = Instance.new("TextLabel")
+    sectionCount.Position = UDim2.new(0.5, 0, 0, SECTION_Y)
+    sectionCount.Size = UDim2.new(0.5, -PAD, 0, 14)
+    sectionCount.BackgroundTransparency = 1
+    sectionCount.Text = "0/0 ON"
+    sectionCount.TextColor3 = COLOR_TEXT_DIM
+    sectionCount.Font = Enum.Font.GothamMedium
+    sectionCount.TextSize = 10
+    sectionCount.TextXAlignment = Enum.TextXAlignment.Right
+    sectionCount.Parent = content
+
+    local fieldButtons = {}
+
+    local function refreshFieldButtons()
+        local onCount = 0
+        for _, entry in ipairs(fieldButtons) do
+            local on = bugrunFieldOn[entry.data.name] ~= false
+            if on then onCount += 1 end
+            setButtonColor(entry.btn, on and COLOR_GREEN or COLOR_GRAY)
+        end
+        sectionCount.Text = onCount .. "/" .. #fieldButtons .. " ON"
+        saveSettings()
+    end
+
+    for i, data in ipairs(BUGRUN_FIELDS) do
+        local col = (i - 1) % 2
+        local row = math.floor((i - 1) / 2)
+        local btn = createButton(data.name, gridX(col), FIELDS_Y + row * (FIELD_H + FIELD_GAP), BTN_W, FIELD_H, content)
+        btn.MouseButton1Click:Connect(function()
+            if scriptDestroyed then return end
+            bugrunFieldOn[data.name] = bugrunFieldOn[data.name] == false
+            refreshFieldButtons()
+        end)
+        table.insert(fieldButtons, { data = data, btn = btn })
+    end
+
+    refreshFieldButtons()
+
+    -- ====== MINIMIZAR ======
     local minimized = false
     minimizeBtn.MouseButton1Click:Connect(function()
         minimized = not minimized
@@ -555,118 +663,8 @@ do
         setButtonColor(btnStockings, X.enabled.stockings and COLOR_PINK or COLOR_GRAY)
         btnUnlock.Text = label("UNLOCK CAMERA", cameraUnlock)
         setButtonColor(btnUnlock, cameraUnlock and COLOR_ORANGE or COLOR_GRAY)
+        saveSettings()
     end
-
-    -- ====== PAINEL DOS BUGRUN FIELDS ======
-    local fieldsFrame = Instance.new("Frame")
-    fieldsFrame.Name = "BugrunFields"
-    fieldsFrame.Size = UDim2.new(0, FIELDS_W, 0, FRAME_H)
-    fieldsFrame.Position = UDim2.new(0, 20 + FRAME_W + 10, 0, 20)
-    fieldsFrame.BackgroundColor3 = COLOR_BG
-    fieldsFrame.BorderSizePixel = 0
-    fieldsFrame.Active = true
-    fieldsFrame.ClipsDescendants = true
-    fieldsFrame.Parent = screenGui
-    addCorner(fieldsFrame, 14)
-    addStroke(fieldsFrame, COLOR_BORDER, 0.2)
-    addGradient(fieldsFrame, Color3.fromRGB(34, 37, 52), Color3.fromRGB(16, 18, 25), 90)
-
-    local fieldsTitle = Instance.new("Frame")
-    fieldsTitle.Size = UDim2.new(1, 0, 0, TITLE_H)
-    fieldsTitle.BackgroundColor3 = COLOR_PANEL
-    fieldsTitle.BorderSizePixel = 0
-    fieldsTitle.Parent = fieldsFrame
-
-    local fieldsAccent = Instance.new("Frame")
-    fieldsAccent.Size = UDim2.new(1, 0, 0, 2)
-    fieldsAccent.BackgroundColor3 = COLOR_WHITE
-    fieldsAccent.BorderSizePixel = 0
-    fieldsAccent.Parent = fieldsTitle
-    addGradient(fieldsAccent, COLOR_BLUE, COLOR_CYAN, 0)
-
-    local fieldsTitleLabel = Instance.new("TextLabel")
-    fieldsTitleLabel.Size = UDim2.new(1, -90, 1, 0)
-    fieldsTitleLabel.Position = UDim2.new(0, 14, 0, 0)
-    fieldsTitleLabel.BackgroundTransparency = 1
-    fieldsTitleLabel.Text = "BUGRUN FIELDS"
-    fieldsTitleLabel.TextColor3 = COLOR_TEXT
-    fieldsTitleLabel.Font = Enum.Font.GothamBold
-    fieldsTitleLabel.TextSize = 12
-    fieldsTitleLabel.TextXAlignment = Enum.TextXAlignment.Left
-    fieldsTitleLabel.Parent = fieldsTitle
-
-    local fieldsCountLabel = Instance.new("TextLabel")
-    fieldsCountLabel.Size = UDim2.new(0, 80, 1, 0)
-    fieldsCountLabel.Position = UDim2.new(1, -90, 0, 0)
-    fieldsCountLabel.BackgroundTransparency = 1
-    fieldsCountLabel.Text = "0/0"
-    fieldsCountLabel.TextColor3 = COLOR_TEXT_DIM
-    fieldsCountLabel.Font = Enum.Font.GothamMedium
-    fieldsCountLabel.TextSize = 10
-    fieldsCountLabel.TextXAlignment = Enum.TextXAlignment.Right
-    fieldsCountLabel.Parent = fieldsTitle
-
-    makeDraggable(fieldsTitle, fieldsFrame)
-
-    local fieldButtons = {}
-
-    local function refreshFieldButtons()
-        local onCount = 0
-        for _, entry in ipairs(fieldButtons) do
-            local on = bugrunFieldOn[entry.data.name] ~= false
-            if on then onCount += 1 end
-            setButtonColor(entry.btn, on and COLOR_GREEN or COLOR_GRAY)
-            entry.pill.Text = on and "ON" or "OFF"
-            entry.pill.BackgroundColor3 = on and COLOR_WHITE or COLOR_PANEL
-            entry.pill.TextColor3 = on and COLOR_GREEN or COLOR_TEXT_DIM
-        end
-        fieldsCountLabel.Text = onCount .. "/" .. #fieldButtons .. " ON"
-    end
-
-    for i, data in ipairs(BUGRUN_FIELDS) do
-        local row = Instance.new("TextButton")
-        row.Size = UDim2.new(1, -PAD * 2, 0, ROW_H)
-        row.Position = UDim2.new(0, PAD, 0, ROWS_Y + (i - 1) * (ROW_H + ROW_GAP))
-        row.BackgroundColor3 = COLOR_GRAY
-        row.Text = data.name
-        row.TextColor3 = COLOR_WHITE
-        row.Font = Enum.Font.GothamMedium
-        row.TextSize = 11
-        row.TextXAlignment = Enum.TextXAlignment.Left
-        row.AutoButtonColor = false
-        row.Parent = fieldsFrame
-        addCorner(row, 6)
-        addStroke(row, Color3.fromRGB(0, 0, 0), 0.6)
-
-        local rowPad = Instance.new("UIPadding")
-        rowPad.PaddingLeft = UDim.new(0, 8)
-        rowPad.Parent = row
-
-        local pill = Instance.new("TextLabel")
-        pill.Size = UDim2.new(0, 34, 0, 14)
-        pill.Position = UDim2.new(1, -40, 0.5, -7)
-        pill.BackgroundColor3 = COLOR_PANEL
-        pill.Font = Enum.Font.GothamBold
-        pill.TextSize = 9
-        pill.Text = "ON"
-        pill.TextColor3 = COLOR_GREEN
-        pill.BorderSizePixel = 0
-        pill.Parent = row
-        addCorner(pill, 5)
-
-        baseColors[row] = COLOR_GRAY
-        row.MouseEnter:Connect(function() hovered[row] = true; refreshButtonColor(row) end)
-        row.MouseLeave:Connect(function() hovered[row] = false; refreshButtonColor(row) end)
-        row.MouseButton1Click:Connect(function()
-            if scriptDestroyed then return end
-            bugrunFieldOn[data.name] = bugrunFieldOn[data.name] == false
-            refreshFieldButtons()
-        end)
-
-        table.insert(fieldButtons, { data = data, btn = row, pill = pill })
-    end
-
-    refreshFieldButtons()
 end
 
 local function getHRP()
@@ -2075,6 +2073,7 @@ local function searchMyHive()
 end
 
 local function rejoinSameServer()
+    saveSettings()
     setStatus("Rejoin: reentrando no mesmo servidor...")
     task.wait(2)
     local ok = pcall(function()
