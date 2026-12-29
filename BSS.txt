@@ -73,14 +73,14 @@ local X = {
 local SPAWN_SAFETY = 30
 
 local BUGRUN_FIELDS = {
-    { name = "Blue Flower", pos = Vector3.new(119.82, 3.63, 94.86), spawnTime = 300, waitTop = 5 },
-    { name = "Clover Field", pos = Vector3.new(165.19, 32.61, 192.46), spawnTime = 300, waitTop = 5 },
-    { name = "Strawberry Field", pos = Vector3.new(-177.19, 19.63, -48.94), spawnTime = 300, waitTop = 5 },
-    { name = "Spider Field", pos = Vector3.new(-71.52, 27.00, -33.81), spawnTime = 1800, waitTop = 5 },
-    { name = "Bamboo Field", pos = Vector3.new(126.43, 20.33, -36.38), spawnTime = 300, waitTop = 5 },
-    { name = "Pineapple Field", pos = Vector3.new(247.05, 67.63, -211.82), spawnTime = 1200, waitTop = 7 },
-    { name = "Rose Field", pos = Vector3.new(-341.65, 19.56, 155.76), spawnTime = 1200, waitTop = 10 },
-    { name = "Mushroom Field", pos = Vector3.new(-93.568, 23.250, 120.683), spawnTime = 300, waitTop = 5 },
+    { name = "Blue Flower", pos = Vector3.new(119.82, 3.63, 94.86), spawnTime = 255, waitTop = 5 },
+    { name = "Clover Field", pos = Vector3.new(165.19, 32.61, 192.46), spawnTime = 255, waitTop = 5 },
+    { name = "Strawberry Field", pos = Vector3.new(-177.19, 19.63, -48.94), spawnTime = 255, waitTop = 5 },
+    { name = "Spider Field", pos = Vector3.new(-71.52, 27.00, -33.81), spawnTime = 1530, waitTop = 5 },
+    { name = "Bamboo Field", pos = Vector3.new(126.43, 20.33, -36.38), spawnTime = 255, waitTop = 5 },
+    { name = "Pineapple Field", pos = Vector3.new(247.05, 67.63, -211.82), spawnTime = 1020, waitTop = 7 },
+    { name = "Rose Field", pos = Vector3.new(-341.65, 19.56, 155.76), spawnTime = 1020, waitTop = 10 },
+    { name = "Mushroom Field", pos = Vector3.new(-93.568, 23.250, 120.683), spawnTime = 255, waitTop = 5 },
 }
 
 -- ====== BUGRUN CONFIG ======
