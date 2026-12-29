@@ -1,6 +1,7 @@
 -- ============================================
 -- BEE SWARM AUTO-FARM + BUGRUN + HONEY METER
 -- (DARK THEME + DOUBLE SPRINKLER + SPECIAL TOKENS)
+-- VERSÃO CORRIGIDA (anti-lag)
 -- ============================================
 
 local Players = game:GetService("Players")
@@ -8,11 +9,13 @@ local VirtualInputManager = game:GetService("VirtualInputManager")
 local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
 local TweenService = game:GetService("TweenService")
+local RunService = game:GetService("RunService")
+local TeleportService = game:GetService("TeleportService")
 
 local player = Players.LocalPlayer
 
 -- ====== DELAY INICIAL ======
-local START_DELAY = 10 -- segundos após o jogo carregar (ajuste aqui)
+local START_DELAY = 10
 
 -- ====== MOVIMENTO ======
 local SPIN_INTERVAL = 5
@@ -135,7 +138,7 @@ local viciousInProgress = false
 local cycleRunning = false
 local lookDownActive = false
 local cameraUnlock = false
-local LOOKDOWN_HEIGHT = 120 -- altura da câmera em studs (aumenta pra ficar mais alto)
+local LOOKDOWN_HEIGHT = 120
 
 -- ====== DEATH / PAUSE ======
 local dead = false
@@ -189,6 +192,7 @@ local HONEY_WINDOW_SEC = 3600
 local lastHoney = nil
 local honeyStartTime = nil
 local honeyGains = {}
+local honeyGainsStart = 1  -- [FIX] índice circular
 
 -- ====== NOCLIP ======
 local noclipOn = false
@@ -203,14 +207,6 @@ local function applyNoclip(char)
     for _, part in ipairs(char:GetDescendants()) do setNoclip(part) end
     noclipConnection = char.DescendantAdded:Connect(function(part)
         if noclipOn then task.wait(); setNoclip(part) end
-    end)
-    task.spawn(function()
-        while noclipOn and not scriptDestroyed and char.Parent do
-            for _, part in ipairs(char:GetDescendants()) do
-                if part:IsA("BasePart") and part.CanCollide then part.CanCollide = false end
-            end
-            task.wait(0.1)
-        end
     end)
 end
 
@@ -230,7 +226,9 @@ task.spawn(function()
     end
 end)
 
-player.CharacterAdded:Connect(function(char)
+-- [FIX] conexão guardada
+local charAddedConn = nil
+charAddedConn = player.CharacterAdded:Connect(function(char)
     task.spawn(watchDeath, char)
     task.wait(0.2)
     if noclipOn then applyNoclip(char) end
@@ -245,10 +243,9 @@ end
 -- ====== GUI (DARK THEME) ======
 -- ============================================
 
--- [nome do field] = false quando desativado; padrão é ativado
 local bugrunFieldOn = {}
 
--- ====== CONFIGURAÇÕES (salvas em arquivo, carregadas no rejoin) ======
+-- ====== CONFIGURAÇÕES ======
 local loadSettings, saveSettings
 do
     local HttpService = game:GetService("HttpService")
@@ -291,6 +288,17 @@ end
 
 loadSettings()
 
+-- [FIX] debounce do saveSettings
+local savePending = false
+local function saveSettingsDebounced()
+    if savePending then return end
+    savePending = true
+    task.delay(0.3, function()
+        savePending = false
+        if not scriptDestroyed then saveSettings() end
+    end)
+end
+
 local screenGui, frame, statusLabel, honeyRateLabel, honeyTimeLabel
 local btnFarm, btnBugrun, btnVicious, btnWealth, btnGingerbread, btnAntPass, btnStockings, btnUnlock, btnBreak
 local setStatus, refreshButtons
@@ -303,7 +311,6 @@ do
     screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
     screenGui.Parent = player:WaitForChild("PlayerGui")
 
-    -- ====== PALETA ======
     local COLOR_BG       = Color3.fromRGB(18, 20, 28)
     local COLOR_PANEL    = Color3.fromRGB(30, 33, 45)
     local COLOR_PANEL_2  = Color3.fromRGB(44, 48, 64)
@@ -320,9 +327,8 @@ do
     local COLOR_PINK     = Color3.fromRGB(255, 140, 195)
     local COLOR_ORANGE   = Color3.fromRGB(245, 140, 50)
 
-    -- ====== LAYOUT (tudo relativo ao conteúdo, abaixo da barra de título) ======
     local FRAME_W, TITLE_H = 300, 40
-    local PAD = 14                      -- margem entre a borda do frame e os botões
+    local PAD = 14
     local BTN_H, BTN_GAP = 30, 8
     local BTN_W = (FRAME_W - PAD * 2 - BTN_GAP) / 2
     local GRID_Y = 110
@@ -424,7 +430,6 @@ do
     local function gridX(col) return PAD + col * (BTN_W + BTN_GAP) end
     local function gridY(row) return GRID_Y + row * (BTN_H + BTN_GAP) end
 
-    -- ====== JANELA ÚNICA ======
     frame = Instance.new("Frame")
     frame.Name = "Main"
     frame.Size = UDim2.new(0, FRAME_W, 0, FRAME_H)
@@ -490,7 +495,6 @@ do
     content.BackgroundTransparency = 1
     content.Parent = frame
 
-    -- ====== STATUS ======
     local statusBox = Instance.new("Frame")
     statusBox.Position = UDim2.new(0, PAD, 0, 12)
     statusBox.Size = UDim2.new(1, -PAD * 2, 0, 26)
@@ -511,7 +515,6 @@ do
     statusLabel.TextTruncate = Enum.TextTruncate.AtEnd
     statusLabel.Parent = statusBox
 
-    -- ====== HONEY CARD ======
     local honeyFrame = Instance.new("Frame")
     honeyFrame.Position = UDim2.new(0, PAD, 0, 48)
     honeyFrame.Size = UDim2.new(1, -PAD * 2, 0, 50)
@@ -554,7 +557,6 @@ do
     honeyRateLabel.TextXAlignment = Enum.TextXAlignment.Left
     honeyRateLabel.Parent = honeyFrame
 
-    -- ====== BOTÕES PRINCIPAIS ======
     btnFarm        = createButton("AUTO FARM", gridX(0), gridY(0), BTN_W, BTN_H, content)
     btnBugrun      = createButton("BUGRUN", gridX(1), gridY(0), BTN_W, BTN_H, content)
     btnVicious     = createButton("VICIOUS", gridX(0), gridY(1), BTN_W, BTN_H, content)
@@ -566,7 +568,6 @@ do
     btnBreak       = createButton("BREAK", PAD, gridY(4), FRAME_W - PAD * 2, BTN_H, content)
     setButtonColor(btnBreak, COLOR_RED)
 
-    -- ====== SEÇÃO BUGRUN FIELDS (dentro da mesma janela) ======
     local divider = Instance.new("Frame")
     divider.Position = UDim2.new(0, PAD, 0, SECTION_Y - 8)
     divider.Size = UDim2.new(1, -PAD * 2, 0, 1)
@@ -607,7 +608,7 @@ do
             setButtonColor(entry.btn, on and COLOR_GREEN or COLOR_GRAY)
         end
         sectionCount.Text = onCount .. "/" .. #fieldButtons .. " ON"
-        saveSettings()
+        saveSettingsDebounced()
     end
 
     for i, data in ipairs(BUGRUN_FIELDS) do
@@ -624,7 +625,6 @@ do
 
     refreshFieldButtons()
 
-    -- ====== MINIMIZAR ======
     local minimized = false
     minimizeBtn.MouseButton1Click:Connect(function()
         minimized = not minimized
@@ -665,7 +665,7 @@ do
         setButtonColor(btnStockings, X.enabled.stockings and COLOR_PINK or COLOR_GRAY)
         btnUnlock.Text = label("UNLOCK CAMERA", cameraUnlock)
         setButtonColor(btnUnlock, cameraUnlock and COLOR_ORANGE or COLOR_GRAY)
-        saveSettings()
+        saveSettingsDebounced()
     end
 end
 
@@ -841,7 +841,7 @@ local function pauseIfDead(isBattle)
 end
 
 -- ====== VICIOUS BEE ======
-local VICIOUS_TELE_INTERVAL = 0
+local VICIOUS_TELE_INTERVAL = 0.2  -- [FIX] era 0 (todo frame)
 local VICIOUS_BATTLE_RADIUS = 80
 local VICIOUS_DISK_MARGIN = 2
 
@@ -915,26 +915,41 @@ local function pointInRecentWarningDisk(x, z, extraMargin)
     return false
 end
 
+-- [FIX] warningDisks usa GetChildren em vez de GetDescendants
 local function warningDisks()
     local list = {}
     local p = particlesFolder()
     if not p then return list end
-    for _, d in ipairs(p:GetDescendants()) do
-        if d.Name == "WarningDisk" then
-            local parts = d:IsA("BasePart") and { d } or {}
-            if not d:IsA("BasePart") then
-                for _, sub in ipairs(d:GetDescendants()) do
-                    if sub:IsA("BasePart") then table.insert(parts, sub) end
+
+    local function scanContainer(container)
+        for _, d in ipairs(container:GetChildren()) do
+            if d.Name == "WarningDisk" then
+                if d:IsA("BasePart") then
+                    table.insert(list, {
+                        pos = d.Position,
+                        radius = math.max(d.Size.X, d.Size.Z) / 2 + VICIOUS_DISK_MARGIN,
+                    })
+                else
+                    for _, sub in ipairs(d:GetChildren()) do
+                        if sub:IsA("BasePart") then
+                            table.insert(list, {
+                                pos = sub.Position,
+                                radius = math.max(sub.Size.X, sub.Size.Z) / 2 + VICIOUS_DISK_MARGIN,
+                            })
+                        end
+                    end
                 end
-            end
-            for _, part in ipairs(parts) do
-                table.insert(list, {
-                    pos = part.Position,
-                    radius = math.max(part.Size.X, part.Size.Z) / 2 + VICIOUS_DISK_MARGIN,
-                })
             end
         end
     end
+
+    scanContainer(p)
+    for _, sub in ipairs(p:GetChildren()) do
+        if sub:IsA("Folder") or sub:IsA("Model") then
+            scanContainer(sub)
+        end
+    end
+
     recordWarningDisks(list)
     return list
 end
@@ -1220,11 +1235,23 @@ task.spawn(function()
                 table.insert(honeyGains, { t = now, gain = honey - lastHoney })
             end
             lastHoney = honey
-            while #honeyGains > 0 and (now - honeyGains[1].t) > HONEY_WINDOW_SEC do
-                table.remove(honeyGains, 1)
+            -- [FIX] remoção sem table.remove(1)
+            while honeyGainsStart <= #honeyGains and (now - honeyGains[honeyGainsStart].t) > HONEY_WINDOW_SEC do
+                honeyGains[honeyGainsStart] = nil
+                honeyGainsStart += 1
+            end
+            if honeyGainsStart > 1000 then
+                local new = {}
+                for i = honeyGainsStart, #honeyGains do
+                    table.insert(new, honeyGains[i])
+                end
+                honeyGains = new
+                honeyGainsStart = 1
             end
             local total = 0
-            for _, g in ipairs(honeyGains) do total += g.gain end
+            for i = honeyGainsStart, #honeyGains do
+                if honeyGains[i] then total += honeyGains[i].gain end
+            end
             honeyRateLabel.Text = formatNumber(total)
             if now - honeyStartTime >= HONEY_WINDOW_SEC then
                 honeyTimeLabel.Text = "Last 60 min"
@@ -1256,7 +1283,7 @@ local function moveTo(destination)
     return true
 end
 
--- ====== INPUT (VIM, igual ao antigo) ======
+-- ====== INPUT ======
 local function pressKey(key)
     local ok, err = pcall(function()
         VirtualInputManager:SendKeyEvent(true, key, false, game)
@@ -1447,9 +1474,13 @@ local function queuePart(part, center, half, onlySpecial, halfZ)
     end
 end
 
-local collectibles = Workspace:FindFirstChild("Collectibles")
-if collectibles then
-    collectibles.DescendantAdded:Connect(function(obj)
+-- [FIX] conexão guardada e reconectável
+local collectiblesConn = nil
+local function bindCollectibles()
+    if collectiblesConn then collectiblesConn:Disconnect(); collectiblesConn = nil end
+    local collectibles = Workspace:FindFirstChild("Collectibles")
+    if not collectibles then return end
+    collectiblesConn = collectibles.DescendantAdded:Connect(function(obj)
         if scriptDestroyed then return end
         if obj:IsA("BasePart") then
             task.delay(0.02, function()
@@ -1468,6 +1499,7 @@ if collectibles then
         end
     end)
 end
+bindCollectibles()
 
 local function pickNearest()
     cleanQueue()
@@ -1515,6 +1547,7 @@ local tokenStayUntil = 0
 local tokenStayTarget = nil
 
 local function queueTokensInArea(center, half, onlySpecial, halfZ)
+    local collectibles = Workspace:FindFirstChild("Collectibles")
     if not collectibles then return end
     for _, obj in ipairs(collectibles:GetChildren()) do
         if obj:IsA("BasePart") and inArea(obj, center, half, halfZ) and not isVisited(obj) then
@@ -1573,24 +1606,28 @@ local function stepMovement(center, half, doPerimeter, halfZ)
 end
 
 -- ====== MONSTER ESCAPE ======
+-- [FIX] GetChildren em vez de GetDescendants
 local function mapMonstersInRadius(center, radius)
     local monsters = Workspace:FindFirstChild("Monsters")
     local list = {}
     if not monsters then return list end
-    for _, obj in ipairs(monsters:GetDescendants()) do
-        if obj:IsA("BasePart") and obj.Parent ~= nil then
-            local p = obj.Position
-            local dx, dz = p.X - center.X, p.Z - center.Z
-            local dist = math.sqrt(dx * dx + dz * dz)
-            if dist <= radius then
-                local model = obj
-                while model and model.Parent ~= monsters do model = model.Parent end
-                local alive = true
-                if model and model:IsA("Model") then
-                    local hum = model:FindFirstChildOfClass("Humanoid")
-                    if hum and hum.Health <= 0 then alive = false end
+    for _, model in ipairs(monsters:GetChildren()) do
+        local hum = model:IsA("Model") and model:FindFirstChildOfClass("Humanoid")
+        if not hum or hum.Health > 0 then
+            local parts = model:IsA("BasePart") and { model } or {}
+            if not model:IsA("BasePart") then
+                for _, sub in ipairs(model:GetChildren()) do
+                    if sub:IsA("BasePart") then table.insert(parts, sub) end
                 end
-                if alive then table.insert(list, p) end
+            end
+            for _, obj in ipairs(parts) do
+                local p = obj.Position
+                local dx, dz = p.X - center.X, p.Z - center.Z
+                local dist = math.sqrt(dx * dx + dz * dz)
+                if dist <= radius then
+                    table.insert(list, p)
+                    break
+                end
             end
         end
     end
@@ -1599,7 +1636,7 @@ end
 
 local function farmSafePoint(monsters)
     local best, bestScore = nil, -1
-    for _ = 1, 60 do
+    for _ = 1, 20 do  -- [FIX] era 60
         local x = FIELD_CENTER.X + (math.random() * 2 - 1) * HALF_X
         local z = FIELD_CENTER.Z + (math.random() * 2 - 1) * HALF_Z
         local score = math.huge
@@ -1692,26 +1729,52 @@ local function farmBubble()
     return best
 end
 
--- ====== CAMERA OLHANDO PRA BAIXO NO FARM ======
-local RunService = game:GetService("RunService")
-RunService.RenderStepped:Connect(function()
-    if not lookDownActive or cameraUnlock or scriptDestroyed then return end
-    local cam = Workspace.CurrentCamera
-    local hrp = getHRP()
-    if cam and hrp then
-        if cam.CameraType ~= Enum.CameraType.Scriptable then
-            cam.CameraType = Enum.CameraType.Scriptable
-        end
-        cam.CFrame = CFrame.new(hrp.Position + Vector3.new(0, LOOKDOWN_HEIGHT, 0))
-            * CFrame.Angles(-math.pi / 2, 0, 0)
-    end
-end)
+-- ====== CAMERA LOOK DOWN ======
+-- [FIX] conexão condicional (só existe quando lookDownActive)
+local renderConn = nil
 
 local function setLookDown(on)
     lookDownActive = on
-    if not on then
+    if on then
+        if not renderConn then
+            renderConn = RunService.RenderStepped:Connect(function()
+                if not lookDownActive or cameraUnlock or scriptDestroyed then return end
+                local cam = Workspace.CurrentCamera
+                local hrp = getHRP()
+                if cam and hrp then
+                    if cam.CameraType ~= Enum.CameraType.Scriptable then
+                        cam.CameraType = Enum.CameraType.Scriptable
+                    end
+                    cam.CFrame = CFrame.new(hrp.Position + Vector3.new(0, LOOKDOWN_HEIGHT, 0))
+                        * CFrame.Angles(-math.pi / 2, 0, 0)
+                end
+            end)
+        end
+    else
+        if renderConn then renderConn:Disconnect(); renderConn = nil end
         local cam = Workspace.CurrentCamera
         if cam then cam.CameraType = Enum.CameraType.Custom end
+    end
+end
+
+-- ====== RESET ESTADO TRANSITÓRIO ======
+-- [FIX] limpa listas em todos os pontos de entrada
+local function resetTransientState()
+    recheckList = {}
+    visited = {}
+    targetQueue = {}
+    currentTarget = nil
+    tokenStayTarget = nil
+    tokenStayUntil = 0
+    approachUntil = 0
+    approachPending = false
+    clearWalkGoal()
+end
+
+-- [FIX] limpeza periódica de visited
+local function cleanVisitedDead()
+    for part in pairs(visited) do
+        if not isValidPart(part) then visited[part] = nil end
     end
 end
 
@@ -1719,11 +1782,9 @@ end
 local function farmField()
     setLookDown(true)
     bugrunInProgress = false
-    recheckList = {}
     perimeterDist = 0
     tookDamage = false
-    tokenStayTarget = nil
-    tokenStayUntil = 0
+    resetTransientState()
     setStatus("Going to the center of the field...")
     moveTo(FIELD_CENTER)
     if scriptDestroyed or not autoFarmOn then return end
@@ -1740,6 +1801,7 @@ local function farmField()
     local lastPollenSeen = nil
     local lastPollenCheck = os.clock()
     local lastTokenCheck = 0
+    local lastVisitedClean = os.clock()  -- [FIX]
 
     while autoFarmOn and not scriptDestroyed do
         clickOn = true
@@ -1773,6 +1835,11 @@ local function farmField()
             end
         end
 
+        if os.clock() - lastVisitedClean >= 30 then  -- [FIX]
+            lastVisitedClean = os.clock()
+            cleanVisitedDead()
+        end
+
         if os.clock() - lastTokenCheck >= 0.1 then
             lastTokenCheck = os.clock()
             queueTokensInArea(FIELD_CENTER, HALF_X, false, HALF_Z)
@@ -1801,6 +1868,7 @@ local function farmField()
 
             if currentTarget and (not isValidPart(currentTarget) or not inArea(currentTarget, FIELD_CENTER, HALF_X, HALF_Z)) then
                 currentTarget = nil
+                clearWalkGoal()  -- [FIX]
             end
 
             if bubble then
@@ -1828,7 +1896,7 @@ local function farmField()
     tokenStayTarget = nil
 end
 
--- ====== GO TO HIVE (ANTIGO: vai pro Circle, espera cair, aperta E via VIM) ======
+-- ====== GO TO HIVE ======
 local function findMyHive()
     local hp = Workspace:FindFirstChild("HivePlatforms")
     if not hp then return nil end
@@ -1857,10 +1925,8 @@ local function goToHive()
         return
     end
     setStatus("Going back to my Hive (Circle)...")
-    -- igual ao antigo: vai pra 3 studs acima do Circle (tween cai no lugar)
     moveTo(pos + Vector3.new(0, 3, 0))
 
-    -- espera o personagem assentar perto do Circle (caiu dos 3 studs) - até 3s
     local fallStart = os.clock()
     while autoFarmOn and not scriptDestroyed and (os.clock() - fallStart) < 3 do
         local hrp = getHRP()
@@ -1922,6 +1988,7 @@ end
 
 local function tokensInSquare(center, seen)
     local list = {}
+    local collectibles = Workspace:FindFirstChild("Collectibles")
     if not collectibles then return list end
     for _, obj in ipairs(collectibles:GetChildren()) do
         if obj:IsA("BasePart") and not seen[obj] and inArea(obj, center, X.burstHalf) then
@@ -1985,8 +2052,6 @@ local function doBurstToy(key)
 end
 
 -- ====== AUTOEXEC: BUSCA DE HIVE + REJOIN ======
-local TeleportService = game:GetService("TeleportService")
-
 local HIVE_POSITIONS = {
     Vector3.new(-192.00, 2.88, 337),
     Vector3.new(-154.47, 2.88, 337),
@@ -2166,18 +2231,26 @@ local function fieldReady(data)
     return false, string.format("%ds left", left)
 end
 
+-- [FIX] GetChildren em Monsters
 local function monstersInArea(center, half)
     local monsters = Workspace:FindFirstChild("Monsters")
     if not monsters then return {} end
     local list = {}
-    for _, obj in ipairs(monsters:GetDescendants()) do
-        if obj:IsA("BasePart") and obj.Parent ~= nil then
-            local p = obj.Position
+    for _, model in ipairs(monsters:GetChildren()) do
+        local parts = model:IsA("BasePart") and { model } or {}
+        if not model:IsA("BasePart") then
+            for _, sub in ipairs(model:GetChildren()) do
+                if sub:IsA("BasePart") then table.insert(parts, sub) end
+            end
+        end
+        for _, part in ipairs(parts) do
+            local p = part.Position
             local dx = math.abs(p.X - center.X)
             local dz = math.abs(p.Z - center.Z)
             if dx <= half and dz <= half then
                 local d = (p - center).Magnitude
-                table.insert(list, { part = obj, dist = d })
+                table.insert(list, { part = part, dist = d })
+                break
             end
         end
     end
@@ -2220,6 +2293,7 @@ local function aliveMonstersInArea(center, half)
 end
 
 local function specialInArea(center, half)
+    local collectibles = Workspace:FindFirstChild("Collectibles")
     if not collectibles then return false end
     for _, obj in ipairs(collectibles:GetChildren()) do
         if obj:IsA("BasePart") and inArea(obj, center, half) and bugrunCanCollect(obj) then
@@ -2281,14 +2355,8 @@ local function runBugrunField(data)
     setStatus("Bugrun: monster died, collecting 100x100 (only Link + Special tokens)...")
     bugrunCurrentArea = data.pos
     bugrunInProgress = true
-    visited = {}
-    recheckList = {}
-    approachUntil = 0
+    resetTransientState()
     approachPending = true
-    targetQueue = {}
-    currentTarget = nil
-    tokenStayTarget = nil
-    tokenStayUntil = 0
 
     local hrpCollect = getHRP()
     if hrpCollect then
@@ -2410,11 +2478,9 @@ btnFarm.MouseButton1Click:Connect(function()
         if not cycleRunning then
             cycleRunning = true
             accumulatedRotation = 0
-            visited = {}
-            targetQueue = {}
-            currentTarget = nil
             dead = false
             noclipPending = false
+            resetTransientState()
             setStatus("Auto Farm on. Starting cycle...")
             task.spawn(mainCycle)
         else
@@ -2469,7 +2535,7 @@ btnUnlock.MouseButton1Click:Connect(function()
     cameraUnlock = not cameraUnlock
     local cam = Workspace.CurrentCamera
     if cameraUnlock then
-        lookDownActive = false
+        setLookDown(false)
         if cam then cam.CameraType = Enum.CameraType.Custom end
         setStatus("Camera unlocked.")
     else
@@ -2483,6 +2549,9 @@ btnBreak.MouseButton1Click:Connect(function()
     autoFarmOn = false
     clickOn = false
     disableNoclip()
+    if collectiblesConn then collectiblesConn:Disconnect(); collectiblesConn = nil end
+    if charAddedConn then charAddedConn:Disconnect(); charAddedConn = nil end
+    if renderConn then renderConn:Disconnect(); renderConn = nil end
     setStatus("Script destroyed.")
     task.wait(0.2)
     screenGui:Destroy()
@@ -2491,7 +2560,7 @@ end)
 refreshButtons()
 setStatus("Ready. Set the Hive and turn on Auto Farm.")
 
--- ====== AUTOEXEC (ANTIGO: acha hive, sobe 10 studs acima do Circle, cai e aperta E via VIM) ======
+-- ====== AUTOEXEC ======
 task.spawn(function()
     repeat task.wait(1) until game:IsLoaded() and player.Character and player:FindFirstChild("PlayerGui")
     task.wait(START_DELAY)
@@ -2502,7 +2571,6 @@ task.spawn(function()
         local circlePos = circlePosition(circle)
         local hrp = getHRP()
         if hrp and circlePos then
-            -- sobe 10 studs acima do Circle e deixa cair (mesmo jeito do useToy)
             tweenTo(hrp, CFrame.new(circlePos + Vector3.new(0, 10, 0)))
             hrp.AssemblyLinearVelocity = Vector3.zero
         end
@@ -2513,9 +2581,7 @@ task.spawn(function()
     autoFarmOn = true
     cycleRunning = true
     accumulatedRotation = 0
-    visited = {}
-    targetQueue = {}
-    currentTarget = nil
+    resetTransientState()
     dead = false
     noclipPending = false
     refreshButtons()
