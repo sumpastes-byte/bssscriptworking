@@ -1124,25 +1124,42 @@ task.spawn(function()
                 targetQueue = {}
                 currentTarget = nil
                 setStatus("Vicious Bee: WaitingThorn detected, going to it...")
-                local pos = positionOf(wts[1])
-                if pos and hrp then
-                    tweenTo(hrp, CFrame.new(pos))
-                    hrp.AssemblyLinearVelocity = Vector3.zero
+
+                -- [FIX] tudo dentro de pcall pra garantir reset do viciousInProgress
+                local ok, err = pcall(function()
+                    local pos = positionOf(wts[1])
+                    if pos and hrp then
+                        tweenTo(hrp, CFrame.new(pos))
+                        hrp.AssemblyLinearVelocity = Vector3.zero
+                    end
+
+                    local groundY = pos and pos.Y or (hrp and hrp.Position.Y)
+                    local appeared = false
+                    local waitStart = os.clock()
+                    local WAIT_THORN_TIMEOUT = 60  -- [FIX] timeout de 60s
+
+                    while viciousOn and autoFarmOn and not scriptDestroyed do
+                        if #viciousThorns() > 0 then appeared = true; break end
+                        if os.clock() - waitStart >= WAIT_THORN_TIMEOUT then
+                            setStatus("Vicious Bee: WaitingThorn timeout, giving up.")
+                            break
+                        end
+                        task.wait(1)
+                    end
+
+                    if appeared then
+                        viciousBattle(groundY)
+                    else
+                        setStatus("Vicious Bee: Thorn did not appear, back to normal.")
+                    end
+                end)
+
+                if not ok then
+                    warn("[BSS] Vicious Bee error:", err)
                 end
 
-                local groundY = pos and pos.Y or (hrp and hrp.Position.Y)
-                local appeared = false
-                while viciousOn and autoFarmOn and not scriptDestroyed do
-                    if #viciousThorns() > 0 then appeared = true; break end
-                    task.wait(1)
-                end
-
-                if appeared then
-                    viciousBattle(groundY)
-                else
-                    viciousInProgress = false
-                    setStatus("Vicious Bee: Thorn did not appear, back to normal.")
-                end
+                -- [FIX] SEMPRE reseta, mesmo se deu erro ou timeout
+                viciousInProgress = false
 
                 local hrpBack = getHRP()
                 if viciousReturnCFrame and hrpBack and not scriptDestroyed then
@@ -1155,7 +1172,6 @@ task.spawn(function()
         task.wait(1)
     end
 end)
-
 -- ====== POLLEN ======
 local function safeNumber(str)
     if not str then return nil end
