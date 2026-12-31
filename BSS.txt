@@ -904,6 +904,18 @@ local function pauseIfDead(isBattle)
 end
 
 -- ============================================================
+-- VOLTA PRO CENTRO DO CAMPO (usado após vicious / firefly)
+-- ============================================================
+local function returnToFieldCenter()
+    if S.scriptDestroyed or not S.autoFarmOn then return end
+    pauseIfDead(true)
+    local hrp = getHRP()
+    if not hrp or S.scriptDestroyed then return end
+    tweenTo(hrp, CFrame.new(VEC.FIELD_CENTER) * CFrame.Angles(0, S.accumulatedRotation, 0))
+    hrp.AssemblyLinearVelocity = Vector3.zero
+end
+
+-- ============================================================
 -- VICIOUS BEE
 -- ============================================================
 local function particlesFolder()
@@ -1387,6 +1399,7 @@ local function fireflyCycle()
         if r == "stop" then break end
     end
 
+    returnToFieldCenter()
     S.clickOn = clickBefore
     S.fireflyInProgress = false
     clearWalkGoal()
@@ -1465,11 +1478,7 @@ task.spawn(function()
 
                     S.viciousInProgress = false
 
-                    local hrpBack = getHRP()
-                    if S.viciousReturnCFrame and hrpBack and not S.scriptDestroyed then
-                        tweenTo(hrpBack, S.viciousReturnCFrame)
-                        hrpBack.AssemblyLinearVelocity = Vector3.zero
-                    end
+                    returnToFieldCenter()
                     S.viciousReturnCFrame = nil
                 elseif canFirefly then
                     S.fireflyInProgress = true
@@ -1535,11 +1544,7 @@ task.spawn(function()
 
                     S.viciousInProgress = false
 
-                    local hrpBack = getHRP()
-                    if S.viciousReturnCFrame and hrpBack and not S.scriptDestroyed then
-                        tweenTo(hrpBack, S.viciousReturnCFrame)
-                        hrpBack.AssemblyLinearVelocity = Vector3.zero
-                    end
+                    returnToFieldCenter()
                     S.viciousReturnCFrame = nil
                 end
             end
