@@ -1,7 +1,7 @@
 -- ============================================
 -- BEE SWARM AUTO-FARM + BUGRUN + HONEY METER
 -- (DARK THEME + DOUBLE SPRINKLER + SPECIAL TOKENS)
--- VERSÃO CORRIGIDA (anti-lag)
+-- VERSÃO CORRIGIDA (anti-lag) + FIREFLY
 -- ============================================
 
 local Players = game:GetService("Players")
@@ -68,6 +68,18 @@ local X = {
     impaleId = 2319083910,
     rageId = 1442700745,
 }
+
+-- ====== FIREFLY CONFIG ======
+local FIREFLY_FOLDER = "NPCBees"
+local FIREFLY_NAME = "Firefly"
+local FIREFLY_COLLECTIBLES_FOLDER = "Collectibles"
+local FIREFLY_MOONCHARM_ID = 2306224708
+local FIREFLY_TWEEN_DIST = 30
+local FIREFLY_STILL_GAP = 3
+local FIREFLY_STILL_DIST = 10
+local FIREFLY_SAMPLE_INTERVAL = 0.5
+local FIREFLY_HOVER_Y = 3
+local FIREFLY_CHECK_INTERVAL = 0.1
 
 -- ====== BUGRUN DATA ======
 local SPAWN_SAFETY = 30
@@ -140,6 +152,11 @@ local lookDownActive = false
 local cameraUnlock = false
 local LOOKDOWN_HEIGHT = 120
 
+-- ====== FIREFLY STATE ======
+local fireflyOn = false
+local fireflyInProgress = false
+local priority = "VICIOUS"  -- "VICIOUS" ou "FIREFLY"
+
 -- ====== DEATH / PAUSE ======
 local dead = false
 local lastCFrame = nil
@@ -192,7 +209,7 @@ local HONEY_WINDOW_SEC = 3600
 local lastHoney = nil
 local honeyStartTime = nil
 local honeyGains = {}
-local honeyGainsStart = 1  -- [FIX] índice circular
+local honeyGainsStart = 1
 
 -- ====== NOCLIP ======
 local noclipOn = false
@@ -218,7 +235,7 @@ end
 local noclipPending = false
 task.spawn(function()
     while not scriptDestroyed do
-        if noclipPending and not bugrunInProgress and not viciousInProgress then
+        if noclipPending and not bugrunInProgress and not viciousInProgress and not fireflyInProgress then
             noclipPending = false
             disableNoclip()
         end
@@ -226,7 +243,6 @@ task.spawn(function()
     end
 end)
 
--- [FIX] conexão guardada
 local charAddedConn = nil
 charAddedConn = player.CharacterAdded:Connect(function(char)
     task.spawn(watchDeath, char)
@@ -261,6 +277,10 @@ do
         if type(data.antPassOn) == "boolean" then antPassOn = data.antPassOn end
         if type(data.bugrunOn) == "boolean" then bugrunOn = data.bugrunOn end
         if type(data.viciousOn) == "boolean" then viciousOn = data.viciousOn end
+        if type(data.fireflyOn) == "boolean" then fireflyOn = data.fireflyOn end
+        if type(data.priority) == "string" and (data.priority == "VICIOUS" or data.priority == "FIREFLY") then
+            priority = data.priority
+        end
         if type(data.stockings) == "boolean" then X.enabled.stockings = data.stockings end
         if type(data.cameraUnlock) == "boolean" then cameraUnlock = data.cameraUnlock end
         if type(data.bugrunFields) == "table" then
@@ -277,6 +297,8 @@ do
             antPassOn = antPassOn,
             bugrunOn = bugrunOn,
             viciousOn = viciousOn,
+            fireflyOn = fireflyOn,
+            priority = priority,
             stockings = X.enabled.stockings,
             cameraUnlock = cameraUnlock,
             bugrunFields = bugrunFieldOn,
@@ -288,7 +310,6 @@ end
 
 loadSettings()
 
--- [FIX] debounce do saveSettings
 local savePending = false
 local function saveSettingsDebounced()
     if savePending then return end
@@ -300,7 +321,7 @@ local function saveSettingsDebounced()
 end
 
 local screenGui, frame, statusLabel, honeyRateLabel, honeyTimeLabel
-local btnFarm, btnBugrun, btnVicious, btnWealth, btnGingerbread, btnAntPass, btnStockings, btnUnlock, btnBreak
+local btnFarm, btnBugrun, btnVicious, btnFirefly, btnPriorityVicious, btnPriorityFirefly, btnWealth, btnGingerbread, btnAntPass, btnStockings, btnUnlock, btnBreak
 local setStatus, refreshButtons
 
 do
@@ -326,14 +347,16 @@ do
     local COLOR_WHITE    = Color3.fromRGB(255, 255, 255)
     local COLOR_PINK     = Color3.fromRGB(255, 140, 195)
     local COLOR_ORANGE   = Color3.fromRGB(245, 140, 50)
+    local COLOR_CYAN     = Color3.fromRGB(70, 220, 230)
 
     local FRAME_W, TITLE_H = 300, 40
     local PAD = 14
     local BTN_H, BTN_GAP = 30, 8
     local BTN_W = (FRAME_W - PAD * 2 - BTN_GAP) / 2
     local GRID_Y = 110
-    local SECTION_Y = 304
-    local FIELDS_Y = 326
+    local PRIORITY_Y = 110 + 5 * (BTN_H + BTN_GAP)  -- abaixo dos 5 rows
+    local SECTION_Y = PRIORITY_Y + BTN_H + 16
+    local FIELDS_Y = SECTION_Y + 22
     local FIELD_H, FIELD_GAP = 26, 6
     local fieldRows = math.ceil(#BUGRUN_FIELDS / 2)
     local CONTENT_H = FIELDS_Y + fieldRows * (FIELD_H + FIELD_GAP) - FIELD_GAP + PAD
@@ -560,13 +583,29 @@ do
     btnFarm        = createButton("AUTO FARM", gridX(0), gridY(0), BTN_W, BTN_H, content)
     btnBugrun      = createButton("BUGRUN", gridX(1), gridY(0), BTN_W, BTN_H, content)
     btnVicious     = createButton("VICIOUS", gridX(0), gridY(1), BTN_W, BTN_H, content)
-    btnWealth      = createButton("WEALTH", gridX(1), gridY(1), BTN_W, BTN_H, content)
-    btnGingerbread = createButton("GINGERBREAD", gridX(0), gridY(2), BTN_W, BTN_H, content)
-    btnAntPass     = createButton("ANT PASS", gridX(1), gridY(2), BTN_W, BTN_H, content)
-    btnStockings   = createButton("STOCKINGS", gridX(0), gridY(3), BTN_W, BTN_H, content)
-    btnUnlock      = createButton("UNLOCK CAMERA", gridX(1), gridY(3), BTN_W, BTN_H, content)
-    btnBreak       = createButton("BREAK", PAD, gridY(4), FRAME_W - PAD * 2, BTN_H, content)
+    btnFirefly     = createButton("FIREFLY", gridX(1), gridY(1), BTN_W, BTN_H, content)
+    btnWealth      = createButton("WEALTH", gridX(0), gridY(2), BTN_W, BTN_H, content)
+    btnGingerbread = createButton("GINGERBREAD", gridX(1), gridY(2), BTN_W, BTN_H, content)
+    btnAntPass     = createButton("ANT PASS", gridX(0), gridY(3), BTN_W, BTN_H, content)
+    btnStockings   = createButton("STOCKINGS", gridX(1), gridY(3), BTN_W, BTN_H, content)
+    btnUnlock      = createButton("UNLOCK CAMERA", gridX(0), gridY(4), BTN_W, BTN_H, content)
+    btnBreak       = createButton("BREAK", gridX(1), gridY(4), BTN_W, BTN_H, content)
     setButtonColor(btnBreak, COLOR_RED)
+
+    -- ====== PRIORITY SELECTOR ======
+    local priorityLabel = Instance.new("TextLabel")
+    priorityLabel.Position = UDim2.new(0, PAD, 0, PRIORITY_Y)
+    priorityLabel.Size = UDim2.new(1, -PAD * 2, 0, 14)
+    priorityLabel.BackgroundTransparency = 1
+    priorityLabel.Text = "PRIORITY (quando os dois estão ON)"
+    priorityLabel.TextColor3 = COLOR_TEXT_DIM
+    priorityLabel.Font = Enum.Font.GothamBold
+    priorityLabel.TextSize = 9
+    priorityLabel.TextXAlignment = Enum.TextXAlignment.Left
+    priorityLabel.Parent = content
+
+    btnPriorityVicious = createButton("VICIOUS", gridX(0), PRIORITY_Y + 18, BTN_W, BTN_H, content)
+    btnPriorityFirefly = createButton("FIREFLY", gridX(1), PRIORITY_Y + 18, BTN_W, BTN_H, content)
 
     local divider = Instance.new("Frame")
     divider.Position = UDim2.new(0, PAD, 0, SECTION_Y - 8)
@@ -655,6 +694,8 @@ do
         setButtonColor(btnBugrun, bugrunOn and COLOR_BLUE or COLOR_GRAY)
         btnVicious.Text = label("VICIOUS", viciousOn)
         setButtonColor(btnVicious, viciousOn and COLOR_PURPLE or COLOR_GRAY)
+        btnFirefly.Text = label("FIREFLY", fireflyOn)
+        setButtonColor(btnFirefly, fireflyOn and COLOR_CYAN or COLOR_GRAY)
         btnWealth.Text = label("WEALTH", wealthClockOn)
         setButtonColor(btnWealth, wealthClockOn and COLOR_ORANGE or COLOR_GRAY)
         btnGingerbread.Text = label("GINGERBREAD", gingerbreadOn)
@@ -665,6 +706,12 @@ do
         setButtonColor(btnStockings, X.enabled.stockings and COLOR_PINK or COLOR_GRAY)
         btnUnlock.Text = label("UNLOCK CAMERA", cameraUnlock)
         setButtonColor(btnUnlock, cameraUnlock and COLOR_ORANGE or COLOR_GRAY)
+
+        setButtonColor(btnPriorityVicious, priority == "VICIOUS" and COLOR_PURPLE or COLOR_GRAY)
+        setButtonColor(btnPriorityFirefly, priority == "FIREFLY" and COLOR_CYAN or COLOR_GRAY)
+        btnPriorityVicious.Text = "VICIOUS" .. (priority == "VICIOUS" and "  ★" or "")
+        btnPriorityFirefly.Text = "FIREFLY" .. (priority == "FIREFLY" and "  ★" or "")
+
         saveSettingsDebounced()
     end
 end
@@ -809,9 +856,9 @@ task.spawn(function()
 end)
 
 local function pauseIfDead(isBattle)
-    if not isBattle and viciousInProgress then
+    if not isBattle and (viciousInProgress or fireflyInProgress) then
         local clickBefore = clickOn
-        while viciousInProgress and autoFarmOn and not scriptDestroyed do
+        while (viciousInProgress or fireflyInProgress) and autoFarmOn and not scriptDestroyed do
             task.wait(0.1)
         end
         clickOn = clickBefore and autoFarmOn
@@ -841,7 +888,7 @@ local function pauseIfDead(isBattle)
 end
 
 -- ====== VICIOUS BEE ======
-local VICIOUS_TELE_INTERVAL = 0.2  -- [FIX] era 0 (todo frame)
+local VICIOUS_TELE_INTERVAL = 0.2
 local VICIOUS_BATTLE_RADIUS = 80
 local VICIOUS_DISK_MARGIN = 2
 
@@ -915,7 +962,6 @@ local function pointInRecentWarningDisk(x, z, extraMargin)
     return false
 end
 
--- [FIX] warningDisks usa GetChildren em vez de GetDescendants
 local function warningDisks()
     local list = {}
     local p = particlesFolder()
@@ -1112,66 +1158,414 @@ end
 
 local viciousReturnCFrame = nil
 
+-- ====== FIREFLY LOGIC ======
+local function fireflyFolder()
+    return Workspace:FindFirstChild(FIREFLY_FOLDER)
+end
+
+local function fireflyPositionOf(obj)
+    if obj:IsA("BasePart") then return obj.Position end
+    local part = obj:FindFirstChildWhichIsA("BasePart", true)
+    return part and part.Position
+end
+
+local function fireflyExists(obj)
+    return obj ~= nil and obj:IsDescendantOf(Workspace) and fireflyPositionOf(obj) ~= nil
+end
+
+local function scanFireflies()
+    local list = {}
+    local folder = fireflyFolder()
+    local hrp = getHRP()
+    if not folder or not hrp then return list end
+
+    for _, obj in ipairs(folder:GetChildren()) do
+        if obj.Name == FIREFLY_NAME and fireflyPositionOf(obj) then
+            table.insert(list, obj)
+        end
+    end
+
+    local origin = hrp.Position
+    table.sort(list, function(a, b)
+        return distXZ(origin, fireflyPositionOf(a)) < distXZ(origin, fireflyPositionOf(b))
+    end)
+    return list
+end
+
+local function findFireflyMooncharm()
+    local folder = Workspace:FindFirstChild(FIREFLY_COLLECTIBLES_FOLDER)
+    if not folder then return nil end
+    for _, obj in ipairs(folder:GetChildren()) do
+        if obj:IsA("BasePart") and decalAssetId(obj) == FIREFLY_MOONCHARM_ID then
+            return obj
+        end
+    end
+    return nil
+end
+
+local fireflyLastAdded = -math.huge
+local fireflyFolderConn = nil
+
+local function bindFireflyFolder()
+    if fireflyFolderConn then fireflyFolderConn:Disconnect(); fireflyFolderConn = nil end
+    local folder = fireflyFolder()
+    if folder then
+        fireflyFolderConn = folder.ChildAdded:Connect(function(obj)
+            if not scriptDestroyed and obj.Name == FIREFLY_NAME then
+                fireflyLastAdded = os.clock()
+            end
+        end)
+    end
+end
+bindFireflyFolder()
+
+local function waitForFirefliesStill()
+    local history = {}
+    while autoFarmOn and fireflyOn and not scriptDestroyed do
+        if os.clock() - fireflyLastAdded < FIREFLY_STILL_GAP then
+            setStatus("Firefly: aguardando 3s...")
+            history = {}
+            task.wait(0.2)
+        else
+            local list = scanFireflies()
+            if #list == 0 then
+                return nil
+            end
+
+            local now = os.clock()
+            local snap = {}
+            for _, obj in ipairs(list) do
+                local p = fireflyPositionOf(obj)
+                if p then snap[obj] = p end
+            end
+
+            if #history > 0 then
+                local prev = history[#history].snap
+                local same = true
+                for obj in pairs(snap) do
+                    if prev[obj] == nil then same = false break end
+                end
+                if same then
+                    for obj in pairs(prev) do
+                        if snap[obj] == nil then same = false break end
+                    end
+                end
+                if not same then
+                    history = {}
+                end
+            end
+
+            table.insert(history, { t = now, snap = snap })
+
+            local covered = #history >= 2 and (now - history[1].t) >= (FIREFLY_STILL_GAP - 0.1)
+
+            while #history > 0 and (now - history[1].t) > (FIREFLY_STILL_GAP + 0.5) do
+                table.remove(history, 1)
+            end
+
+            if covered then
+                local maxMove = 0
+                for _, entry in ipairs(history) do
+                    for obj, p in pairs(snap) do
+                        local q = entry.snap[obj]
+                        if q then
+                            local d = (p - q).Magnitude
+                            if d > maxMove then maxMove = d end
+                        end
+                    end
+                end
+
+                if maxMove <= FIREFLY_STILL_DIST then
+                    return list
+                end
+                setStatus(string.format("Firefly se mexendo (%.1f studs)", maxMove))
+            else
+                local elapsed = (#history > 0) and (now - history[1].t) or 0
+                setStatus(string.format("Firefly: juntando dados (%.1fs/%ds)", elapsed, FIREFLY_STILL_GAP))
+            end
+
+            task.wait(FIREFLY_SAMPLE_INTERVAL)
+        end
+    end
+    return nil
+end
+
+local function collectFireflyMooncharm(part)
+    setStatus("Firefly MOONCHARM! Andando até ele...")
+    clearWalkGoal()
+
+    while autoFarmOn and fireflyOn and not scriptDestroyed and fireflyExists(part) do
+        pauseIfDead(true)
+        local fp = fireflyPositionOf(part)
+        if not fp then break end
+        local st = walkStep(fp)
+        if st == "arrived" then break end
+        task.wait(FIREFLY_CHECK_INTERVAL)
+    end
+
+    clearWalkGoal()
+    while autoFarmOn and fireflyOn and not scriptDestroyed and fireflyExists(part) do
+        pauseIfDead(true)
+        local hrp = getHRP()
+        local fp = fireflyPositionOf(part)
+        if hrp and fp and distXZ(hrp.Position, fp) > ARRIVE_DIST then
+            walkStep(fp)
+        else
+            clearWalkGoal()
+        end
+        setStatus("Firefly MOONCHARM: pegando...")
+        task.wait(FIREFLY_CHECK_INTERVAL)
+    end
+    clearWalkGoal()
+    if autoFarmOn and fireflyOn and not scriptDestroyed then
+        setStatus("Firefly MOONCHARM coletado!")
+    end
+end
+
+local function walkToFirefly(fly)
+    clearWalkGoal()
+    local tweened = false
+    while autoFarmOn and fireflyOn and not scriptDestroyed do
+        pauseIfDead(true)
+        if not fireflyExists(fly) then
+            clearWalkGoal()
+            return "gone"
+        end
+        local mc = findFireflyMooncharm()
+        if mc then
+            collectFireflyMooncharm(mc)
+            return "mooncharm"
+        end
+        local fp = fireflyPositionOf(fly)
+        local hrp = getHRP()
+        if not fp or not hrp then
+            task.wait(FIREFLY_CHECK_INTERVAL)
+            continue
+        end
+        local d = distXZ(hrp.Position, fp)
+        if not tweened and d > FIREFLY_TWEEN_DIST then
+            setStatus(string.format("Firefly longe (%.0f studs), tween...", d))
+            tweenTo(hrp, CFrame.new(fp + Vector3.new(0, FIREFLY_HOVER_Y, 0)))
+            tweened = true
+            local fp2 = fireflyPositionOf(fly)
+            local hrp2 = getHRP()
+            if fp2 and hrp2 and distXZ(hrp2.Position, fp2) <= ARRIVE_DIST then
+                clearWalkGoal()
+                return "done"
+            end
+            task.wait(FIREFLY_CHECK_INTERVAL)
+            continue
+        end
+        local st = walkStep(fp)
+        if st == "arrived" or st == "timeout" then
+            return "done"
+        end
+        if st == "walking" then
+            setStatus("Firefly: indo...")
+        end
+        task.wait(FIREFLY_CHECK_INTERVAL)
+    end
+    return "stop"
+end
+
+local function processFireflyList(list)
+    for i, fly in ipairs(list) do
+        if not autoFarmOn or not fireflyOn or scriptDestroyed then return "stop" end
+        if fireflyExists(fly) then
+            setStatus(string.format("Firefly %d/%d: indo...", i, #list))
+            local r = walkToFirefly(fly)
+            if r == "stop" then return "stop" end
+            if r == "mooncharm" then return "mooncharm" end
+        end
+        local mc = findFireflyMooncharm()
+        if mc then
+            collectFireflyMooncharm(mc)
+            return "mooncharm"
+        end
+    end
+    return "done"
+end
+
+local function fireflyCycle()
+    if not fireflyOn then return end
+    setStatus("Firefly: iniciando ciclo...")
+    local clickBefore = clickOn
+    clickOn = true
+
+    while autoFarmOn and fireflyOn and not scriptDestroyed do
+        local list = waitForFirefliesStill()
+        if not autoFarmOn or not fireflyOn or scriptDestroyed then break end
+        if not list then
+            setStatus("Firefly: nenhuma firefly, saindo do ciclo.")
+            break
+        end
+        local r = processFireflyList(list)
+        if r == "stop" then break end
+        -- se mooncharm, volta pro waitForFirefliesStill (espera pararem de novo)
+    end
+
+    clickOn = clickBefore
+    fireflyInProgress = false
+    clearWalkGoal()
+    setStatus("Firefly: ciclo terminado.")
+end
+
+-- ====== DETECTOR DE PRIORIDADE ======
+-- Checa se há firefly (ou mooncharm) e se há Vicious (WaitingThorn)
+local function hasFireflyWork()
+    if not fireflyOn then return false end
+    if findFireflyMooncharm() then return true end
+    local folder = fireflyFolder()
+    if not folder then return false end
+    for _, obj in ipairs(folder:GetChildren()) do
+        if obj.Name == FIREFLY_NAME and fireflyPositionOf(obj) then
+            return true
+        end
+    end
+    return false
+end
+
+local function hasViciousWork()
+    if not viciousOn then return false end
+    return #waitingThorns() > 0
+end
+
 task.spawn(function()
     while not scriptDestroyed do
-        if viciousOn and autoFarmOn and not viciousInProgress then
-            local wts = waitingThorns()
-            if #wts > 0 then
-                viciousInProgress = true
-                clearWalkGoal()
-                local hrp = getHRP()
-                viciousReturnCFrame = hrp and hrp.CFrame
-                targetQueue = {}
-                currentTarget = nil
-                setStatus("Vicious Bee: WaitingThorn detected, going to it...")
+        if autoFarmOn then
+            local canFirefly = hasFireflyWork() and not fireflyInProgress and not viciousInProgress
+            local canVicious = hasViciousWork() and not viciousInProgress and not fireflyInProgress
 
-                -- [FIX] tudo dentro de pcall pra garantir reset do viciousInProgress
-                local ok, err = pcall(function()
-                    local pos = positionOf(wts[1])
-                    if pos and hrp then
-                        tweenTo(hrp, CFrame.new(pos))
-                        hrp.AssemblyLinearVelocity = Vector3.zero
-                    end
+            if priority == "VICIOUS" then
+                if canVicious then
+                    -- dispara vicious
+                    viciousInProgress = true
+                    clearWalkGoal()
+                    local hrp = getHRP()
+                    viciousReturnCFrame = hrp and hrp.CFrame
+                    targetQueue = {}
+                    currentTarget = nil
+                    setStatus("Vicious Bee: WaitingThorn detected, going to it...")
 
-                    local groundY = pos and pos.Y or (hrp and hrp.Position.Y)
-                    local appeared = false
-                    local waitStart = os.clock()
-                    local WAIT_THORN_TIMEOUT = 60  -- [FIX] timeout de 60s
-
-                    while viciousOn and autoFarmOn and not scriptDestroyed do
-                        if #viciousThorns() > 0 then appeared = true; break end
-                        if os.clock() - waitStart >= WAIT_THORN_TIMEOUT then
-                            setStatus("Vicious Bee: WaitingThorn timeout, giving up.")
-                            break
+                    local ok, err = pcall(function()
+                        local wts = waitingThorns()
+                        local pos = positionOf(wts[1])
+                        if pos and hrp then
+                            tweenTo(hrp, CFrame.new(pos))
+                            hrp.AssemblyLinearVelocity = Vector3.zero
                         end
-                        task.wait(1)
+
+                        local groundY = pos and pos.Y or (hrp and hrp.Position.Y)
+                        local appeared = false
+                        local waitStart = os.clock()
+                        local WAIT_THORN_TIMEOUT = 60
+
+                        while viciousOn and autoFarmOn and not scriptDestroyed do
+                            if #viciousThorns() > 0 then appeared = true; break end
+                            if os.clock() - waitStart >= WAIT_THORN_TIMEOUT then
+                                setStatus("Vicious Bee: WaitingThorn timeout, giving up.")
+                                break
+                            end
+                            task.wait(1)
+                        end
+
+                        if appeared then
+                            viciousBattle(groundY)
+                        else
+                            setStatus("Vicious Bee: Thorn did not appear, back to normal.")
+                        end
+                    end)
+
+                    if not ok then
+                        warn("[BSS] Vicious Bee error:", err)
                     end
 
-                    if appeared then
-                        viciousBattle(groundY)
-                    else
-                        setStatus("Vicious Bee: Thorn did not appear, back to normal.")
+                    viciousInProgress = false
+
+                    local hrpBack = getHRP()
+                    if viciousReturnCFrame and hrpBack and not scriptDestroyed then
+                        tweenTo(hrpBack, viciousReturnCFrame)
+                        hrpBack.AssemblyLinearVelocity = Vector3.zero
                     end
-                end)
-
-                if not ok then
-                    warn("[BSS] Vicious Bee error:", err)
+                    viciousReturnCFrame = nil
+                elseif canFirefly then
+                    -- dispara firefly
+                    fireflyInProgress = true
+                    task.spawn(function()
+                        local ok, err = pcall(fireflyCycle)
+                        if not ok then
+                            warn("[BSS] Firefly error:", err)
+                            fireflyInProgress = false
+                        end
+                    end)
                 end
+            else -- priority == "FIREFLY"
+                if canFirefly then
+                    fireflyInProgress = true
+                    task.spawn(function()
+                        local ok, err = pcall(fireflyCycle)
+                        if not ok then
+                            warn("[BSS] Firefly error:", err)
+                            fireflyInProgress = false
+                        end
+                    end)
+                elseif canVicious then
+                    viciousInProgress = true
+                    clearWalkGoal()
+                    local hrp = getHRP()
+                    viciousReturnCFrame = hrp and hrp.CFrame
+                    targetQueue = {}
+                    currentTarget = nil
+                    setStatus("Vicious Bee: WaitingThorn detected, going to it...")
 
-                -- [FIX] SEMPRE reseta, mesmo se deu erro ou timeout
-                viciousInProgress = false
+                    local ok, err = pcall(function()
+                        local wts = waitingThorns()
+                        local pos = positionOf(wts[1])
+                        if pos and hrp then
+                            tweenTo(hrp, CFrame.new(pos))
+                            hrp.AssemblyLinearVelocity = Vector3.zero
+                        end
 
-                local hrpBack = getHRP()
-                if viciousReturnCFrame and hrpBack and not scriptDestroyed then
-                    tweenTo(hrpBack, viciousReturnCFrame)
-                    hrpBack.AssemblyLinearVelocity = Vector3.zero
+                        local groundY = pos and pos.Y or (hrp and hrp.Position.Y)
+                        local appeared = false
+                        local waitStart = os.clock()
+                        local WAIT_THORN_TIMEOUT = 60
+
+                        while viciousOn and autoFarmOn and not scriptDestroyed do
+                            if #viciousThorns() > 0 then appeared = true; break end
+                            if os.clock() - waitStart >= WAIT_THORN_TIMEOUT then
+                                setStatus("Vicious Bee: WaitingThorn timeout, giving up.")
+                                break
+                            end
+                            task.wait(1)
+                        end
+
+                        if appeared then
+                            viciousBattle(groundY)
+                        else
+                            setStatus("Vicious Bee: Thorn did not appear, back to normal.")
+                        end
+                    end)
+
+                    if not ok then
+                        warn("[BSS] Vicious Bee error:", err)
+                    end
+
+                    viciousInProgress = false
+
+                    local hrpBack = getHRP()
+                    if viciousReturnCFrame and hrpBack and not scriptDestroyed then
+                        tweenTo(hrpBack, viciousReturnCFrame)
+                        hrpBack.AssemblyLinearVelocity = Vector3.zero
+                    end
+                    viciousReturnCFrame = nil
                 end
-                viciousReturnCFrame = nil
             end
         end
         task.wait(1)
     end
 end)
+
 -- ====== POLLEN ======
 local function safeNumber(str)
     if not str then return nil end
@@ -1251,7 +1645,6 @@ task.spawn(function()
                 table.insert(honeyGains, { t = now, gain = honey - lastHoney })
             end
             lastHoney = honey
-            -- [FIX] remoção sem table.remove(1)
             while honeyGainsStart <= #honeyGains and (now - honeyGains[honeyGainsStart].t) > HONEY_WINDOW_SEC do
                 honeyGains[honeyGainsStart] = nil
                 honeyGainsStart += 1
@@ -1464,7 +1857,7 @@ end
 
 local function queuePart(part, center, half, onlySpecial, halfZ)
     if scriptDestroyed then return end
-    if viciousInProgress then return end
+    if viciousInProgress or fireflyInProgress then return end
     if not isValidPart(part) then return end
     if center and half and not inArea(part, center, half, halfZ) then return end
     if center and not tokenInReach(part, center.Y) then return end
@@ -1490,7 +1883,6 @@ local function queuePart(part, center, half, onlySpecial, halfZ)
     end
 end
 
--- [FIX] conexão guardada e reconectável
 local collectiblesConn = nil
 local function bindCollectibles()
     if collectiblesConn then collectiblesConn:Disconnect(); collectiblesConn = nil end
@@ -1622,7 +2014,6 @@ local function stepMovement(center, half, doPerimeter, halfZ)
 end
 
 -- ====== MONSTER ESCAPE ======
--- [FIX] GetChildren em vez de GetDescendants
 local function mapMonstersInRadius(center, radius)
     local monsters = Workspace:FindFirstChild("Monsters")
     local list = {}
@@ -1652,7 +2043,7 @@ end
 
 local function farmSafePoint(monsters)
     local best, bestScore = nil, -1
-    for _ = 1, 20 do  -- [FIX] era 60
+    for _ = 1, 20 do
         local x = FIELD_CENTER.X + (math.random() * 2 - 1) * HALF_X
         local z = FIELD_CENTER.Z + (math.random() * 2 - 1) * HALF_Z
         local score = math.huge
@@ -1746,7 +2137,6 @@ local function farmBubble()
 end
 
 -- ====== CAMERA LOOK DOWN ======
--- [FIX] conexão condicional (só existe quando lookDownActive)
 local renderConn = nil
 
 local function setLookDown(on)
@@ -1774,7 +2164,6 @@ local function setLookDown(on)
 end
 
 -- ====== RESET ESTADO TRANSITÓRIO ======
--- [FIX] limpa listas em todos os pontos de entrada
 local function resetTransientState()
     recheckList = {}
     visited = {}
@@ -1787,7 +2176,6 @@ local function resetTransientState()
     clearWalkGoal()
 end
 
--- [FIX] limpeza periódica de visited
 local function cleanVisitedDead()
     for part in pairs(visited) do
         if not isValidPart(part) then visited[part] = nil end
@@ -1817,7 +2205,7 @@ local function farmField()
     local lastPollenSeen = nil
     local lastPollenCheck = os.clock()
     local lastTokenCheck = 0
-    local lastVisitedClean = os.clock()  -- [FIX]
+    local lastVisitedClean = os.clock()
 
     while autoFarmOn and not scriptDestroyed do
         clickOn = true
@@ -1851,7 +2239,7 @@ local function farmField()
             end
         end
 
-        if os.clock() - lastVisitedClean >= 30 then  -- [FIX]
+        if os.clock() - lastVisitedClean >= 30 then
             lastVisitedClean = os.clock()
             cleanVisitedDead()
         end
@@ -1884,7 +2272,7 @@ local function farmField()
 
             if currentTarget and (not isValidPart(currentTarget) or not inArea(currentTarget, FIELD_CENTER, HALF_X, HALF_Z)) then
                 currentTarget = nil
-                clearWalkGoal()  -- [FIX]
+                clearWalkGoal()
             end
 
             if bubble then
@@ -2247,7 +2635,6 @@ local function fieldReady(data)
     return false, string.format("%ds left", left)
 end
 
--- [FIX] GetChildren em Monsters
 local function monstersInArea(center, half)
     local monsters = Workspace:FindFirstChild("Monsters")
     if not monsters then return {} end
@@ -2540,6 +2927,30 @@ btnVicious.MouseButton1Click:Connect(function()
     refreshButtons()
 end)
 
+btnFirefly.MouseButton1Click:Connect(function()
+    if scriptDestroyed then return end
+    fireflyOn = not fireflyOn
+    if fireflyOn then
+        bindFireflyFolder()
+        setStatus("Firefly on.")
+    else
+        setStatus("Firefly off.")
+    end
+    refreshButtons()
+end)
+
+btnPriorityVicious.MouseButton1Click:Connect(function()
+    if scriptDestroyed then return end
+    priority = "VICIOUS"
+    refreshButtons()
+end)
+
+btnPriorityFirefly.MouseButton1Click:Connect(function()
+    if scriptDestroyed then return end
+    priority = "FIREFLY"
+    refreshButtons()
+end)
+
 btnStockings.MouseButton1Click:Connect(function()
     if scriptDestroyed then return end
     X.enabled.stockings = not X.enabled.stockings
@@ -2568,6 +2979,7 @@ btnBreak.MouseButton1Click:Connect(function()
     if collectiblesConn then collectiblesConn:Disconnect(); collectiblesConn = nil end
     if charAddedConn then charAddedConn:Disconnect(); charAddedConn = nil end
     if renderConn then renderConn:Disconnect(); renderConn = nil end
+    if fireflyFolderConn then fireflyFolderConn:Disconnect(); fireflyFolderConn = nil end
     setStatus("Script destroyed.")
     task.wait(0.2)
     screenGui:Destroy()
